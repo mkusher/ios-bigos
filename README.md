@@ -55,7 +55,10 @@ These are preliminary, and the interpreter column is a single run. See
 - Stability is unproven. One JIT launch on the iPad ended before printing any test output, for an unknown reason; the
   next three passed. There has been no long run under load yet.
 - It has not been tested on an iPhone yet.
-- The bundled guest is a minimal Linux 6.1 with BusyBox. VMs have one CPU, 64–192 MiB of RAM and a serial terminal. There is no networking,
+- The bundled guest is a minimal Linux 6.1 with BusyBox. VMs have one CPU and a serial terminal. Choose 64–192, 256,
+  512 or 1024 MiB in **New VM → Hardware → Memory** or **Edit**. The two largest sizes are experimental:
+  iPadOS may terminate the VM under memory pressure. See [heap sizes](docs/spec/01-engine.md#memory-budget).
+  There is no networking,
   graphics or saved state.
 
 ## Architecture

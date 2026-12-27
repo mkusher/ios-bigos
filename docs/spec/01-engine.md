@@ -49,7 +49,7 @@ Counters and instances belong to one thread, so each extra vCPU would compile it
 | P5 | An evicted TB starts counting from zero. Otherwise blocks keep pushing each other out: 2.9 million modules in one benchmark | Built |
 | P6 | Working `getaddrinfo` | Built, in `engine/toolchain.sed` |
 | P7 | No coroutine pool | Built, in `engine/compile.sh` |
-| P8 | Heap size chosen at start | Only if the budget needs it |
+| P8 | Heap size chosen at start | Built; 512 and 1024 MiB guests experimental |
 
 **P6.** Emscripten implements `getaddrinfo` in JavaScript. It refuses the flag `AI_ADDRCONFIG`, which QEMU always sets,
 and in 64-bit builds it writes the host name, a string, into the pointer field `ai_canonname`, which throws. The build
@@ -60,8 +60,16 @@ Asyncify. QEMU keeps finished ones in a pool per thread, up to 256 each. The lik
 requests start on one thread and finish on another, so the pool that fills is never the one that is used. The heap ran out after 68 reads,
 and after 219 with twice the heap. Without the pool, Alpine did 12,003 reads in the normal heap.
 
-**P8.** The heap size is fixed when linking: the binary declares 384 MiB as both minimum and maximum, so the page cannot
-ask for more. Larger guests need either several builds or a rewritten memory limit, as the spike does for 768 MiB.
+**P8.** During packaging, `engine/memory.mjs` widens the maximum of the shared memory import
+from 384 to 1280 MiB before the manifest hashes the module. The controller supplies `INITIAL_MEMORY`
+at startup. Emscripten creates a fixed-size shared memory at the selected size. There is no runtime growth.
+
+| Guest RAM (MiB) | Wasm heap (MiB) |
+|---:|---:|
+| 64–192 | 384 |
+| 256 | 512 |
+| 512 | 768 |
+| 1024 | 1280 |
 
 **Counters** (P2), all increasing except `live_instances`: `tb_exec_tci`, `tb_exec_wasm`, `modules_compiled`,
 `module_bytes`, `compile_ns`, `compile_failures`, `instances_evicted`, `instances_collected`, `live_instances`. `tb_exec_*` count
@@ -74,7 +82,7 @@ possibly looping. Do not compute speed-up from them.
 and reached 934. Confirm the new figure by measuring where iPadOS ends the process. A WebKit engineer mentions
 about 1.5 GB for iPhones; the limit on iPads is unknown.
 
-Inside the fixed 384 MiB heap:
+Inside the default 384 MiB heap:
 
 | Use | Size |
 |---|---|

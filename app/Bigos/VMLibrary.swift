@@ -2,6 +2,7 @@ import Foundation
 import Observation
 
 struct Machine: Codable, Identifiable, Equatable {
+    static let memoryPresets = Array(stride(from: 64, through: 192, by: 16)) + [256, 512, 1024]
     var schema = 1
     var id = UUID()
     var name = "Bigos Linux"
@@ -23,8 +24,8 @@ struct Machine: Codable, Identifiable, Equatable {
             throw LibraryError("This VM requires a different version of Bigos Shell.")
         }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              (64...192).contains(memoryMiB) else {
-            throw LibraryError("Enter a name and choose between 64 and 192 MiB of memory.")
+              (64...192).contains(memoryMiB) || Self.memoryPresets.contains(memoryMiB) else {
+            throw LibraryError("Enter a name and choose 64–192, 256, 512 or 1024 MiB of memory.")
         }
     }
 }

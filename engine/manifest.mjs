@@ -1,6 +1,7 @@
 // Lists the engine artifacts with sizes and hashes, plus the inputs they came from.
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import './memory.mjs';
 
 const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
 const list = (dir, skip = []) => readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -9,6 +10,7 @@ const list = (dir, skip = []) => readdirSync(dir, { recursive: true, withFileTyp
 
 const out = 'web/engine';
 const manifest = {
+  maxHeapMiB: 1280,
   pins: Object.fromEntries(readFileSync('engine/pins.env', 'utf8').split('\n')
     .filter((l) => l && !l.startsWith('#')).map((l) => l.split(/=(.*)/).slice(0, 2))),
   patches: Object.fromEntries(list('engine/patches').filter((p) => p.endsWith('.patch')).map((p) => [p.split('/').pop(), sha256(p)])),

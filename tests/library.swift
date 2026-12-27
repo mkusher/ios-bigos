@@ -28,7 +28,15 @@ struct LibraryTests {
         let copy = reopened.items.first { $0.id == copyID }!
         precondition(copy.machine?.name == "Work Copy")
         precondition(reopened.newMachine(copying: saved).name == "Work Copy 2")
-        for invalid in [Machine(name: "  "), Machine(name: "work"), Machine(memoryMiB: 193), Machine(memoryMiB: 63)] {
+        for size in [64, 129, 192, 256, 512, 1024] {
+            let id = try reopened.save(Machine(name: "Memory \(size)", memoryMiB: size))
+            try reopened.load()
+            let item = reopened.items.first { $0.id == id }!
+            precondition(item.machine?.memoryMiB == size)
+            try reopened.delete(item)
+        }
+        for invalid in [Machine(name: "  "), Machine(name: "work"), Machine(memoryMiB: 193), Machine(memoryMiB: 63),
+                        Machine(memoryMiB: 768), Machine(memoryMiB: 1025)] {
             do { try reopened.save(invalid); fatalError("accepted invalid VM") } catch is LibraryError {}
         }
         let config = original.folder.appending(path: "config.json")

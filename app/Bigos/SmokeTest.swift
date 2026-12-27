@@ -3,7 +3,7 @@ import UIKit
 import WebKit
 
 /// Drives a VM without anyone touching the device, and prints one JSON object per line. Used by tests/app.mjs:
-///   --smoke [--jit-off] [--quick]
+///   --smoke [--jit-off] [--quick] [--memory=512]
 @MainActor
 enum SmokeTest {
     private static let prompt = "bigos# "
@@ -16,9 +16,11 @@ enum SmokeTest {
         do {
             let clock = ContinuousClock()
             let began = clock.now
-            vm.start(VMConfig(jit: jit))
+            let memory = arguments.first { $0.hasPrefix("--memory=") }.flatMap { Int($0.dropFirst(9)) } ?? 128
+            vm.start(VMConfig(memoryMiB: memory, jit: jit))
             _ = try await wait(vm, for: prompt, from: 0, seconds: 180)
-            report("boot", ["jit": jit, "seconds": seconds(clock.now - began), "system": UIDevice.current.systemVersion])
+            report("boot", ["jit": jit, "memoryMiB": memory, "seconds": seconds(clock.now - began), "system": UIDevice.current.systemVersion])
+            report("memory", ["output": try await run(vm, "grep MemTotal /proc/meminfo")])
 
             report("uname", ["output": try await run(vm, "uname -srm")])
             report("selfcheck", ["output": try await run(vm, "selfcheck", seconds: 900)])

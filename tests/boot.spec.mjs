@@ -5,6 +5,26 @@ import { VM } from './vm.mjs';
 
 const digest = (data, algorithm = 'sha256') => createHash(algorithm).update(data).digest('hex');
 
+for (const [memoryMiB, heap] of [[128, 384], [192, 384], [256, 512], [512, 768], [1024, 1280]]) {
+  test(`RAM ${memoryMiB} MiB boots with ${heap} MiB heap`, async ({ page }) => {
+    await page.addInitScript(() => {
+      WebAssembly.Memory = class extends WebAssembly.Memory {
+        constructor(options) {
+          super(options);
+          if (options.shared) window.heapMiB = this.buffer.byteLength / 2 ** 20;
+        }
+      };
+    });
+    const vm = new VM(page);
+    const ms = await vm.boot({ memoryMiB });
+    expect(await page.evaluate(() => window.heapMiB)).toBe(heap);
+    const total = Number((await vm.run('cat /proc/meminfo')).match(/MemTotal:\s+(\d+)/)?.[1]) / 1024;
+    console.log({ memoryMiB, heap, ms, usableMiB: total });
+    expect(total).toBeGreaterThan(memoryMiB * 0.65);
+    expect(total).toBeLessThanOrEqual(memoryMiB);
+  });
+}
+
 test.beforeAll(() => {
   expect(readdirSync('web'), 'Build the web engine with npm run engine').toContain('engine');
   expect(readdirSync('web/engine'), 'Run npm run engine to finish the build').toContain('manifest.json');

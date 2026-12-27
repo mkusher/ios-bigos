@@ -101,8 +101,7 @@ function qemuArgs(c) {
   const boot = c.boot ?? { kernel: 'bundled', shares: [] }, disks = list('disks', c.disks ?? [], 8);
   const args = [
     '-M', 'pc', '-nographic', '-vga', 'none', '-smp', '1',
-    // Guest RAM and the TB cache live in the 384 MiB wasm memory set by engine/patches/0002-*.patch.
-    '-m', `${inRange('memoryMiB', c.memoryMiB, 64, 192)}M`,
+    '-m', `${c.memoryMiB}M`,
     '-accel', `tcg,tb-size=${inRange('tbCacheMiB', c.tbCacheMiB, 16, 64)}`,
     '-L', '/firmware', '-no-reboot',
   ];
@@ -284,11 +283,18 @@ function pollTerminal() {
   };
 }
 
+function heapMiB(memoryMiB) {
+  if (Number.isInteger(memoryMiB) && memoryMiB >= 64 && memoryMiB <= 192) return 384;
+  if ([256, 512, 1024].includes(memoryMiB)) return memoryMiB + 256;
+  throw new RangeError('memoryMiB must be 64–192, 256, 512 or 1024');
+}
+
 async function start(config = {}) {
   if (started) throw new Error('already started');
   const c = { ...DEFAULTS, ...config, jit: { ...DEFAULTS.jit, ...config.jit } };
-  let args;
+  let args, heap;
   try {
+    heap = heapMiB(c.memoryMiB);
     args = qemuArgs(c);
     inRange('jit.threshold', c.jit.threshold, 1, 1e9);
     inRange('jit.maxInstances', c.jit.maxInstances, 2, 12000);
@@ -311,6 +317,9 @@ async function start(config = {}) {
       return r;
     };
     const manifest = await (await get('engine/manifest.json')).json();
+    if (heap > 384 && manifest.maxHeapMiB !== 1280) {
+      throw new Error('Rebuild the engine to enable larger VM memory sizes.');
+    }
     const guestFiles = Object.keys(manifest.files).filter((n) => !n.startsWith('qemu-system'));
     const totalBytes = guestFiles.reduce((sum, n) => sum + manifest.files[n].bytes, 0);
     let loadedBytes = 0;
@@ -328,6 +337,7 @@ async function start(config = {}) {
     watchDisks(c.disks ?? []);
     let wake;
     const module = {
+      INITIAL_MEMORY: heap * 2 ** 20,
       arguments: args,
       pty: slave,
       // Emscripten turns QEMU's TCP connections into WebSockets with these subprotocols (D-T3).

@@ -329,7 +329,15 @@ private struct MachineEditor: View {
                         Text("Use an x86_64 BIOS image with a serial console (ttyS0). ISO installers get a blank disk. QCOW2 and raw disks boot directly.")
                     }
                     Section("Hardware") {
-                        Stepper("Memory: \(draft.memoryMiB) MiB", value: $draft.memoryMiB, in: 64...192, step: 16)
+                        Picker("Memory", selection: $draft.memoryMiB) {
+                            ForEach(Set(Machine.memoryPresets + [draft.memoryMiB]).sorted(), id: \.self) { size in
+                                Text("\(String(size)) MiB").tag(size)
+                            }
+                        }
+                        if draft.memoryMiB >= 512 {
+                            Text("Experimental. iPadOS may stop the VM under memory pressure. Save your work often.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                         Toggle("Compile guest code (JIT)", isOn: $draft.jit)
                     }
                     Section {
