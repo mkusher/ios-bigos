@@ -1,0 +1,38 @@
+tcg/wasm64: make garbage collections due from the interpreter loop
+
+Spec: docs/spec/01-engine.md, patch P4c.
+
+--- a/tcg/wasm64.c	2026-12-27 17:03:55.940133041 +0000
++++ b/tcg/wasm64.c	2026-12-27 17:03:55.941614000 +0000
+@@ -402,6 +402,22 @@
+     .buf128 = NULL,
+ };
+ 
++/*
++ * Each call goes through JS and leaves garbage. A chain of TBs can make
++ * millions of calls before it returns to the dispatcher, so collections have to
++ * be made due here, too. Not inlined, to keep the interpreter loop small.
++ */
++static __attribute__((noinline)) void tci_call(ffi_cif *cif, void *func,
++                                               void *ret, void **args)
++{
++    static __thread unsigned int calls;
++
++    ffi_call(cif, func, ret, args);
++    if ((++calls & 1023) == 0) {
++        wasm_gc_nudge();
++    }
++}
++
+ static uintptr_t tcg_qemu_tb_exec_tci(CPUArchState *env)
+ {
+     uint32_t *tb_ptr = get_tci_ptr(ctx.tb_ptr);
+@@ -449,7 +465,7 @@
+ 
+                 /* Helper functions may need to access the "return address" */
+                 tci_tb_ptr = (uintptr_t)tb_ptr;
+-                ffi_call(cif, func, stack, call_slots);
++                tci_call(cif, func, stack, call_slots);
+             }
+ 
+             switch (len) {

@@ -9,3 +9,7 @@ COPY --from=glib-dev /glib /src/glib\
 COPY --from=libffi-dev /libffi /src/libffi\
 COPY --from=zlib-dev /zlib /src/zlib\
 COPY --from=pixman-dev /pixman /src/pixman
+# Make Emscripten's getaddrinfo usable for QEMU's sockets (spec patch P6): it refuses AI_ADDRCONFIG, which QEMU always
+# sets, and in 64-bit builds it stores the host name, a JS string, as the ai_canonname pointer.
+$a\
+RUN perl -0777 -pi -e 's/if [(]flags & [{]{3} cDefs[.]AI_ADDRCONFIG [}]{3}[)] [{][^;]*;[^}]*[}]//s or die "AI_ADDRCONFIG"; s/ai_canonname, .canon.,/ai_canonname, 0,/ or die "ai_canonname"' /emsdk/upstream/emscripten/src/lib/libcore.js

@@ -5,8 +5,9 @@ target=qemu-system-x86_64
 src=/work/qemu build=/work/build
 # Only what `-M pc -vga none -nic none -kernel` needs.
 firmware="bios-256k.bin kvmvapic.bin linuxboot_dma.bin"
+# --disable-coroutine-pool: each pooled coroutine holds 2 MiB of the small wasm heap (spec patch P7).
 configure_args=(--cpu=wasm64 --enable-wasm64-32bit-address-limit --static
-  --disable-tools --disable-docs --disable-debug-info --disable-sdl --target-list=x86_64-softmmu)
+  --disable-tools --disable-docs --disable-debug-info --disable-sdl --disable-coroutine-pool --target-list=x86_64-softmmu)
 
 export EMCC_CFLAGS="-L/ptylib -lemscripten-pty.js -Wno-unused-command-line-argument"
 
@@ -24,8 +25,8 @@ if [ "$(cat /work/patches.stamp 2>/dev/null)" != "$stamp" ]; then
   echo "$stamp" > /work/patches.stamp
 fi
 
-# The link flags in emscripten.txt are read only when configuring.
-config_key="${configure_args[*]} $(sha256sum < $src/configs/meson/emscripten.txt)"
+# The link flags in emscripten.txt are read only when configuring, and ninja does not track Emscripten's own files.
+config_key="${configure_args[*]} $(cat $src/configs/meson/emscripten.txt /emsdk/upstream/emscripten/src/lib/libcore.js | sha256sum)"
 [ "$(cat $build/.configured 2>/dev/null)" = "$config_key" ] || rm -rf $build
 mkdir -p $build && cd $build
 if [ ! -f .configured ]; then

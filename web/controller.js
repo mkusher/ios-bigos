@@ -7,7 +7,7 @@ const STATS = ['tbExecTci', 'tbExecWasm', 'modulesCompiled', 'moduleBytes', 'com
 
 const statusEl = document.getElementById('status');
 const listeners = new Set();
-let engine = null, startedAt = 0, started = false;
+let engine = null, startedAt = 0, started = false, heapTimer = 0;
 
 function post(message) {
   globalThis.webkit?.messageHandlers?.vm?.postMessage(message);
@@ -15,6 +15,7 @@ function post(message) {
 }
 
 function fail(code, error) {
+  clearInterval(heapTimer);
   const detail = String(error?.message ?? error);
   statusEl.textContent = `${code}: ${detail}`;
   post({ type: 'error', code, detail });
@@ -74,6 +75,14 @@ function qemuArgs(c) {
   ];
 }
 
+// WebKit counts the shared wasm memory into this page's JS heap too, so garbage from terminal and socket traffic piles
+// up for minutes. Dropping a large, untouched buffer regularly makes a collection due. Same trick as engine patch P4.
+function keepHeapSmall() {
+  return setInterval(() => {
+    try { new ArrayBuffer(768 * 2 ** 20); } catch { /* Out of address space: a collection is due anyway. */ }
+  }, 100);
+}
+
 // xterm-pty's own poll waits on the terminal alone, which would stall QEMU's main loop: it also has to wake up
 // for pipes written by the vCPU thread. Report readiness through Emscripten's callback instead.
 function pollTerminal() {
@@ -120,6 +129,7 @@ async function start(config = {}) {
       return [name, data];
     }));
     const { default: createEngine } = await import('./engine/qemu-system-x86_64.js');
+    heapTimer = keepHeapSmall();
     post({ type: 'state', state: 'booting' });
     statusEl.textContent = 'booting';
     const module = {
@@ -135,7 +145,7 @@ async function start(config = {}) {
         engine = module;
       },
       onAbort: (what) => fail('engine_abort', what),
-      onExit: (code) => post({ type: 'state', state: 'stopped', code }),
+      onExit: (code) => { clearInterval(heapTimer); post({ type: 'state', state: 'stopped', code }); },
       printErr: (line) => console.error(line),
     };
     createEngine(module).catch((e) => fail('engine_abort', e));
