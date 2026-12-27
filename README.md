@@ -23,6 +23,10 @@ boots. Like the stew, it gets better once warmed up: code that runs often is com
 
 ## Status
 
+The VM library and runner support the bundled Linux guest. Select **Bigos Linux** and tap
+**Start**, or use **New VM** to save another RAM and JIT configuration. The sidebar lets you browse other
+VMs while one runs. Each start uses a fresh copy of the bundled guest; stopping discards guest files.
+
 It boots to a shell on an iPad Air 13-inch (M3) with iPadOS 27.2.1. First measurements there:
 
 | Workload | Interpreter | JIT | Speed-up |
@@ -42,7 +46,7 @@ These are preliminary, and the interpreter column is a single run. See
 - Stability is unproven. One JIT launch on the iPad ended before printing any test output, for an unknown reason; the
   next three passed. There has been no long run under load yet.
 - It has not been tested on an iPhone yet.
-- The guest is a minimal Linux 6.1 with BusyBox, one CPU, 128 MiB of RAM and a serial terminal. There is no networking,
+- The guest is a minimal Linux 6.1 with BusyBox, one CPU, 64–192 MiB of RAM (128 by default) and a serial terminal. There is no networking,
   graphics or saved state.
 
 ## Architecture
@@ -113,6 +117,7 @@ Run `npx playwright install webkit` once first.
 | `npm run test:bootstrap` | The page, its bridge and error handling, using a fake engine | |
 | `npm run test:qemu` | Engine and license files, then boots Linux in WebKit with the JIT on and off | Engine |
 | `npm test` | Both of the above | Engine |
+| `npm run test:library` | VM settings, duplication, deletion and recovery from damaged configurations | Swift on macOS |
 | `npm run bench` | JIT and interpreter timings on the Mac, written to `results/` | Engine |
 | `npm run test:app` | Installs the app on a device, boots Linux, checks results and measures speed. Options after `--`: `DEVICE_ID`, `--jit-off`, `--quick` | Engine, signing, unlocked device in Developer Mode |
 | `npm run test:ios` | Unsigned build of the M0 probe app and its resources | Xcode |

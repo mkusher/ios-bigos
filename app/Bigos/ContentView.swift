@@ -3,35 +3,230 @@ import WebKit
 
 struct ContentView: View {
     let vm: VMController
-    @AppStorage("jit") private var jit = true
+    let library: VMLibrary
+    @State private var selection: String?
+    @State private var editor: Machine?
+    @State private var pending: Action?
+    @State private var error: String?
+    @State private var columns = NavigationSplitViewVisibility.all
     @State private var showStats = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private enum Action: Identifiable {
+        case delete(LibraryItem), stop, replace(LibraryItem)
+        var id: String { title }
+        var title: String {
+            switch self {
+            case .delete(let item): "Delete “\(item.name)”?"
+            case .stop: "Force stop this VM?"
+            case .replace(let item): "Stop the current VM and start “\(item.name)”?"
+            }
+        }
+    }
+
+    private var selected: LibraryItem? { library.items.first { $0.id == selection } }
+    private var session: LibraryItem? { library.items.first { $0.id == vm.sessionID } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let webView = vm.webView {
-                toolbar
-                ZStack {
-                    VMWebView(webView: webView).id(ObjectIdentifier(webView))
-                    if vm.state != .running { status }
+        NavigationSplitView(columnVisibility: $columns) {
+            List(selection: $selection) {
+                Section("Virtual Machines") {
+                    ForEach(library.items) { item in
+                        NavigationLink(value: item.id) {
+                            Label {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.name).lineLimit(1)
+                                    Text(statusText(item)).font(.caption).foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: item.problem == nil ? "terminal" : "exclamationmark.triangle")
+                                    .foregroundStyle(item.problem != nil ? .orange : active(item) ? .green : .secondary)
+                            }
+                        }
+                        .contextMenu { actions(item) }
+                    }
                 }
-                if showStats, let stats = vm.stats { StatsPanel(stats: stats) }
-                if vm.state == .running { KeyRow(send: vm.send) }
-            } else {
-                launcher
             }
+            .navigationTitle("Bigos Shell")
+            .toolbar {
+                Button("New VM", systemImage: "plus") { editor = library.newMachine() }
+                    .keyboardShortcut("n")
+            }
+        } detail: {
+            Group {
+                if let item = selected {
+                    if active(item) {
+                        terminal
+                    } else if let machine = item.machine {
+                        overview(item, machine)
+                    } else {
+                        ContentUnavailableView("Cannot open VM", systemImage: "exclamationmark.triangle",
+                                               description: Text(item.problem ?? "Unreadable configuration"))
+                    }
+                } else {
+                    ContentUnavailableView {
+                        Label("Virtual Machines", systemImage: "terminal")
+                    } description: {
+                        Text("Select a VM or create one with the bundled Linux image.")
+                    } actions: {
+                        Button("New VM") { editor = library.newMachine() }.buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            .navigationTitle(selected?.name ?? "Library")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let item = selected {
+                    if active(item) {
+                        Button("Statistics", systemImage: "chart.bar") { showStats.toggle() }
+                        Button("Stop", systemImage: "stop.fill", role: .destructive) { pending = .stop }
+                    }
+                    Menu("VM Actions", systemImage: "ellipsis.circle") { actions(item) }
+                }
+            }
+        }
+        .task {
+            do {
+                try library.load()
+                if sizeClass == .regular { selection = vm.sessionID ?? library.items.first?.id }
+            } catch { self.error = error.localizedDescription }
+        }
+        .sheet(item: $editor) { draft in
+            MachineEditor(draft: draft, existing: library.items.contains { $0.machine?.id == draft.id },
+                          running: vm.state.isActive && session?.machine?.id == draft.id) { machine in
+                selection = try library.save(machine)
+            }
+        }
+        .alert(item: $pending) { action in
+            let message: String
+            let button: String
+            switch action {
+            case .delete(let item):
+                let file = item.folder.appending(path: "config.json")
+                let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                let size = bytes.map { " (\($0.formatted()) bytes)" } ?? ""
+                message = "This permanently removes the VM folder and its configuration\(size)."
+                button = "Delete"
+            case .stop, .replace:
+                message = "All changes inside \(session?.name ?? "the guest") will be lost. VM settings are saved."
+                if case .stop = action { button = "Force Stop" } else { button = "Stop & Start" }
+            }
+            return Alert(title: Text(action.title), message: Text(message),
+                         primaryButton: .destructive(Text(button)) { perform(action) }, secondaryButton: .cancel())
+        }
+        .alert("Library Error", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK") { error = nil }
+        } message: { Text(error ?? "") }
+    }
+
+    private func active(_ item: LibraryItem) -> Bool { item.id == vm.sessionID && vm.state.isActive }
+
+    private func statusText(_ item: LibraryItem) -> String {
+        guard let machine = item.machine else { return "Damaged" }
+        if item.id == vm.sessionID {
+            switch vm.state {
+            case .loading: return "Loading…"
+            case .booting: return "Booting…"
+            case .running: return "Running"
+            case .failed: return "Failed"
+            default: break
+            }
+        }
+        return "Stopped · \(machine.memoryMiB) MiB"
+    }
+
+    @ViewBuilder private func actions(_ item: LibraryItem) -> some View {
+        if let machine = item.machine {
+            Button(active(item) ? "Rename" : "Edit", systemImage: "pencil") { editor = machine }
+            if !active(item) {
+                Button("Duplicate", systemImage: "plus.square.on.square") { editor = library.newMachine(copying: machine) }
+            }
+        } else {
+            ShareLink(item: item.folder)
+        }
+        if !active(item) {
+            Button("Delete", systemImage: "trash", role: .destructive) { pending = .delete(item) }
+        }
+    }
+
+    private func perform(_ action: Action) {
+        switch action {
+        case .stop: vm.stop()
+        case .replace(let item): start(item)
+        case .delete(let item):
+            guard !active(item) else { return }
+            do {
+                try library.delete(item)
+                if item.id == vm.sessionID { vm.stop() }
+                if selection == item.id { selection = library.items.first?.id }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func start(_ item: LibraryItem) {
+        guard let machine = item.machine else { return }
+        do {
+            let available = try item.folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            if let bytes = available.volumeAvailableCapacityForImportantUsage, bytes < 500_000_000 {
+                throw LibraryError("Free at least 500 MB before starting a VM.")
+            }
+            if vm.state.isActive { vm.stop() }
+            showStats = false
+            selection = item.id
+            columns = .detailOnly
+            vm.start(VMConfig(memoryMiB: machine.memoryMiB, jit: machine.jit), sessionID: item.id)
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func overview(_ item: LibraryItem, _ machine: Machine) -> some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                Image("BigosLogo").resizable().frame(width: 84, height: 84)
+                    .clipShape(RoundedRectangle(cornerRadius: 20)).accessibilityHidden(true)
+                Text(machine.name).font(.largeTitle.bold()).multilineTextAlignment(.center)
+                if item.id == vm.sessionID, case .failed(let reason) = vm.state {
+                    Text(reason).foregroundStyle(.red)
+                    if let stats = vm.stats { StatsPanel(stats: stats) }
+                }
+                Button {
+                    if vm.state.isActive { pending = .replace(item) } else { start(item) }
+                } label: {
+                    Label("Start", systemImage: "play.fill").frame(minWidth: 140)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                GroupBox {
+                    VStack(spacing: 14) {
+                        LabeledContent("Guest", value: "Linux · x86_64")
+                        LabeledContent("Memory", value: "\(machine.memoryMiB) MiB")
+                        LabeledContent("JIT compiler", value: machine.jit ? "On" : "Off")
+                    }.padding(.top, 8)
+                } label: {
+                    HStack {
+                        Text("Configuration")
+                        Spacer()
+                        Button("Edit") { editor = machine }
+                    }
+                }
+                Text("Settings are saved. Files inside Linux are discarded when the VM stops.")
+                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: 420).padding(28).frame(maxWidth: .infinity)
+        }
+    }
+
+    private var terminal: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                if let webView = vm.webView {
+                    VMWebView(webView: webView).id(ObjectIdentifier(webView))
+                }
+                if vm.state != .running { status }
+            }
+            if showStats, let stats = vm.stats { StatsPanel(stats: stats) }
+            if vm.state == .running { KeyRow(send: vm.send) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.black)
-    }
-
-    private var toolbar: some View {
-        HStack {
-            Button("Stop", systemImage: "stop.fill") { vm.stop() }
-            Spacer()
-            Toggle("Stats", systemImage: "chart.bar", isOn: $showStats).toggleStyle(.button)
-        }
-        .padding(.horizontal)
-        .padding(.vertical, 6)
     }
 
     @ViewBuilder private var status: some View {
@@ -48,34 +243,49 @@ struct ContentView: View {
         .allowsHitTesting(false)
     }
 
-    private var launcher: some View {
-        VStack(spacing: 20) {
-            Image("BigosLogo")
-                .resizable()
-                .frame(width: 108, height: 108)
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .accessibilityHidden(true)
-            Text("Bigos Shell").font(.largeTitle.bold())
-            if case .failed(let reason) = vm.state {
-                Text(reason).foregroundStyle(.red).multilineTextAlignment(.center)
-            }
-            if case .loading = vm.state {
-                ProgressView()
-            } else {
-                Button { vm.start(VMConfig(jit: jit)) } label: {
-                    Label("Start", systemImage: "power").frame(minWidth: 140)
+}
+
+private struct MachineEditor: View {
+    @State var draft: Machine
+    let existing: Bool
+    let running: Bool
+    let save: (Machine) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var failure: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("VM name", text: $draft.name)
+                if !running {
+                    Section("Bundled Linux · x86_64") {
+                        Stepper("Memory: \(draft.memoryMiB) MiB", value: $draft.memoryMiB, in: 64...192, step: 16)
+                        Toggle("Compile guest code (JIT)", isOn: $draft.jit)
+                    }
+                    Section {
+                        Toggle("Include in device backups", isOn: $draft.backup)
+                    } footer: {
+                        Text("Only the VM configuration is saved. Linux starts with a fresh filesystem each time.")
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                Toggle("Compile guest code (JIT)", isOn: $jit).fixedSize()
+                if let failure { Text(failure).foregroundStyle(.red) }
+            }
+            .navigationTitle(running ? "Rename VM" : existing ? "Edit VM" : "New VM")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(existing ? "Save" : "Create") {
+                        do { try save(draft); dismiss() } catch { failure = error.localizedDescription }
+                    }.disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
         }
-        .padding()
     }
 }
 
 /// Shows the controller's web view. The controller owns it, so SwiftUI updates never restart the VM.
-private struct VMWebView: UIViewRepresentable {
+struct VMWebView: UIViewRepresentable {
     let webView: WKWebView
     func makeUIView(context: Context) -> WKWebView { webView }
     func updateUIView(_ view: WKWebView, context: Context) {}

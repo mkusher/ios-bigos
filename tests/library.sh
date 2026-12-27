@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+swiftc app/Bigos/VMLibrary.swift tests/library.swift -o "$dir/library-tests"
+"$dir/library-tests"

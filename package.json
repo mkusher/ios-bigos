@@ -7,6 +7,7 @@
     "serve": "node tests/server.mjs",
     "test": "playwright test --project=bootstrap --project=webkit",
     "test:bootstrap": "playwright test --project=bootstrap",
+    "test:library": "sh tests/library.sh",
     "test:qemu": "playwright test --project=webkit",
     "test:ios": "sh tests/ios.sh",
     "test:probe": "node tests/probe.mjs",

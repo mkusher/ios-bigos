@@ -34,9 +34,12 @@ final class VMController: NSObject {
     @ObservationIgnored private var deadline: Task<Void, Never>?
     @ObservationIgnored private var launch: Task<Void, Never>?
 
-    func start(_ config: VMConfig) {
+    private(set) var sessionID: String?
+
+    func start(_ config: VMConfig, sessionID: String? = nil) {
         guard !state.isActive else { return }
         discardWebView()
+        self.sessionID = sessionID
         self.config = config
         stats = nil
         requestedStart = false
@@ -57,6 +60,8 @@ final class VMController: NSObject {
     /// QEMU cannot quit cleanly under Emscripten yet, so stopping means dropping its web content process (H12).
     func stop() {
         discardWebView()
+        sessionID = nil
+        stats = nil
         state = .idle
     }
 

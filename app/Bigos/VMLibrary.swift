@@ -1,0 +1,152 @@
+import Foundation
+import Observation
+
+struct Machine: Codable, Identifiable, Equatable {
+    var schema = 1
+    var id = UUID()
+    var name = "Bigos Linux"
+    var created = Date()
+    var memoryMiB = 128
+    var jit = true
+    var backup = false
+    var boot = ["kernel": "bundled"]
+
+    func copy() -> Machine {
+        Machine(name: name.trimmingCharacters(in: .whitespacesAndNewlines) + " Copy",
+                memoryMiB: memoryMiB, jit: jit, backup: backup)
+    }
+
+    func validate() throws {
+        guard schema == 1, boot == ["kernel": "bundled"] else {
+            throw LibraryError("This VM requires a different version of Bigos Shell.")
+        }
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              (64...192).contains(memoryMiB) else {
+            throw LibraryError("Enter a name and choose between 64 and 192 MiB of memory.")
+        }
+    }
+}
+
+struct LibraryError: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+}
+
+/// Folder identity stays stable even when config.json cannot be decoded.
+struct LibraryItem: Identifiable {
+    let folder: URL
+    let machine: Machine?
+    let problem: String?
+    var id: String { folder.lastPathComponent }
+    var name: String { machine?.name ?? folder.deletingPathExtension().lastPathComponent }
+}
+
+@MainActor @Observable
+final class VMLibrary {
+    private let root: URL
+    private let files = FileManager.default
+    private(set) var items: [LibraryItem] = []
+
+    func newMachine(copying source: Machine? = nil) -> Machine {
+        var draft = source?.copy() ?? Machine()
+        let base = draft.name
+        var number = 2
+        while items.contains(where: { $0.name.localizedCaseInsensitiveCompare(draft.name) == .orderedSame }) {
+            draft.name = "\(base) \(number)"
+            number += 1
+        }
+        return draft
+    }
+
+    init(root: URL = URL.applicationSupportDirectory.appending(path: "VMs")) {
+        self.root = root
+    }
+
+    func load() throws {
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        let folders = try files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "bigosvm" }
+        items = folders.map { folder in
+            do {
+                let machine = try read(folder)
+                return LibraryItem(folder: folder, machine: machine, problem: nil)
+            } catch {
+                return LibraryItem(folder: folder, machine: nil, problem: error.localizedDescription)
+            }
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        // An intentionally emptied library should stay empty.
+        let marker = root.appending(path: ".initialized")
+        if !files.fileExists(atPath: marker.path) {
+            if items.isEmpty {
+                let jit = UserDefaults.standard.object(forKey: "jit") as? Bool ?? true
+                _ = try save(Machine(jit: jit))
+            }
+            try Data().write(to: marker, options: .atomic)
+        }
+    }
+
+    private func read(_ folder: URL) throws -> Machine {
+        let url = folder.appending(path: "config.json")
+        guard try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true,
+              try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw LibraryError("The VM folder or configuration is a symbolic link.")
+        }
+        let data = try Data(contentsOf: url)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard let json, let schema = json["schema"] as? Int else { throw LibraryError("Missing VM schema.") }
+        guard schema == 1 else { throw LibraryError("Unsupported VM schema \(schema). Update Bigos Shell.") }
+        // Refuse to silently erase device settings introduced by a different build.
+        let keys = ["schema", "id", "name", "created", "memoryMiB", "jit", "backup", "boot"]
+        guard Set(json.keys).isSubset(of: keys) else { throw LibraryError("Unsupported VM settings.") }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let machine = try decoder.decode(Machine.self, from: data)
+        try machine.validate()
+        guard machine.id.uuidString + ".bigosvm" == folder.lastPathComponent else {
+            throw LibraryError("The VM identifier does not match its folder.")
+        }
+        return machine
+    }
+
+    @discardableResult
+    func save(_ draft: Machine) throws -> String {
+        var machine = draft
+        machine.name = machine.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        try machine.validate()
+        if items.contains(where: { $0.machine?.id != machine.id &&
+            $0.name.localizedCaseInsensitiveCompare(machine.name) == .orderedSame }) {
+            throw LibraryError("A VM already has that name. Choose another name.")
+        }
+        var folder = root.appending(path: machine.id.uuidString + ".bigosvm", directoryHint: .isDirectory)
+        let existing = items.first { $0.id == folder.lastPathComponent }
+        if let existing {
+            guard try read(folder) == existing.machine else { throw LibraryError("The VM changed. Reload the library.") }
+        } else {
+            try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        do {
+            var attributes = URLResourceValues()
+            attributes.isExcludedFromBackup = !machine.backup
+            try folder.setResourceValues(attributes)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(machine).write(to: folder.appending(path: "config.json"), options: .atomic)
+        } catch {
+            if existing == nil { try? files.removeItem(at: folder) }
+            throw error
+        }
+        // Read back the canonical timestamp (ISO 8601 has second precision).
+        let item = LibraryItem(folder: folder, machine: try read(folder), problem: nil)
+        items.removeAll { $0.id == item.id }
+        items.append(item)
+        items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return item.id
+    }
+
+    func delete(_ item: LibraryItem) throws {
+        guard let stored = items.first(where: { $0.id == item.id }) else { return }
+        try files.removeItem(at: stored.folder)
+        items.removeAll { $0.id == stored.id }
+    }
+}
