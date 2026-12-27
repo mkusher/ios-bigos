@@ -81,3 +81,16 @@ nothing discarded.
   measured during the benchmarks or with the JIT off.
 - One JIT launch ended before printing any test output. The next three passed.
 - Input went through the bridge. The on-screen keyboard, key row, Stop and background recovery were not tested.
+
+## iPhone 13 mini
+
+Follow-up on 2026-12-28 after the iPad proof of concept. Physical iPhone 13 mini, iOS 27.2.1,
+Debug build, bundled Linux 6.1.0 with 128 MiB guest RAM. One quick run per mode.
+
+| Workload | Interpreter | JIT | Speed-up |
+|---|---:|---:|---:|
+| Boot to shell prompt | 53.4 s | 19.6 s | 2.7× |
+| Boot + self-check | 451.6 s | 53.2 s | 8.5× |
+
+Both modes produced identical self-check output. The quick runs skipped the separate hashing,
+compression and process benchmarks. See the [device results](../results/installer-boots-2026-12-28.md#bundled-linux-on-iphone).

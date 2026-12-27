@@ -36,17 +36,19 @@ image with a serial console on `ttyS0`. Graphical and UEFI-only guests are unsup
 
 Disk support is experimental. Keep a separate copy of important data. Force Stop can corrupt an active filesystem.
 
-It boots to a shell on an iPad Air 13-inch (M3) with iPadOS 27.2.1. First measurements there:
+Bundled Linux on physical devices running iPadOS or iOS 27.2.1:
 
-| Workload | Interpreter | JIT | Speed-up |
-|---|---:|---:|---:|
-| Boot to shell prompt | 27.5 s | 11.7 s | 2.4× |
-| `sha256sum`, 16 MiB | 43.9 s | 1.18 s | 37× |
-| `gzip` + `gunzip`, 2 MiB | 115 s | 4.81 s | 24× |
-| Start 500 processes | 74.2 s | 15.4 s | 4.8× |
+| Device | Workload | Interpreter | JIT | Speed-up |
+|---|---|---:|---:|---:|
+| iPad Air 13-inch (M3) | Boot to shell prompt | 27.5 s | 11.7 s | 2.4× |
+| iPhone 13 mini | Boot to shell prompt | 53.4 s | 19.6 s | 2.7× |
+| iPhone 13 mini | Boot + self-check | 451.6 s | 53.2 s | 8.5× |
+| iPad Air 13-inch (M3) | `sha256sum`, 16 MiB | 43.9 s | 1.18 s | 37× |
+| iPad Air 13-inch (M3) | `gzip` + `gunzip`, 2 MiB | 115 s | 4.81 s | 24× |
+| iPad Air 13-inch (M3) | Start 500 processes | 74.2 s | 15.4 s | 4.8× |
 
-These are preliminary, and the interpreter column is a single run. See
-[the results](docs/poc-results.md#first-ipad-run) for the method.
+These results are preliminary. The [iPad tests](docs/poc-results.md#first-ipad-run) used one interpreter run and
+multiple JIT runs. The [iPhone tests](docs/poc-results.md#iphone-13-mini) used one run per mode.
 
 **Known limits**
 
@@ -54,7 +56,7 @@ These are preliminary, and the interpreter column is a single run. See
   exceeding the 700 MiB target. Peak usage during benchmarks remains unmeasured.
 - Stability is unproven. One JIT launch on the iPad ended before printing any test output, for an unknown reason; the
   next three passed. There has been no long run under load yet.
-- It has not been tested on an iPhone yet.
+- Longer workloads remain untested on the iPhone 13 mini.
 - The bundled guest is a minimal Linux 6.1 with BusyBox. VMs have one CPU and a serial terminal. Choose 64–192, 256,
   512 or 1024 MiB in **New VM → Hardware → Memory** or **Edit**. The two largest sizes are experimental:
   iPadOS may terminate the VM under memory pressure. See [heap sizes](docs/spec/01-engine.md#memory-budget).
