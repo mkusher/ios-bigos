@@ -22,21 +22,21 @@ persistent VMs, images from the internet, networking and shared folders.
 | [07 Network](07-network.md) | NAT, port forwarding | Designed, frames proven |
 | [08 File sharing](08-file-sharing.md) | iPad folders in the guest | Designed |
 | [09 VM library](09-vm-library.md) | Managing VMs, downloading images | First part in progress |
-| [10 ARM64 guests](10-arm64-guests.md) | A second guest architecture | Proposed; a spike decides |
+| [10 ARM64 guests](10-arm64-guests.md) | Images built for `aarch64` | Accepted; boot design tested, not built |
 
 ## Scope
 
 | In | Out |
 |---|---|
 | iPad, iPadOS 26 or later, app in the foreground | iPhone |
-| x86_64 Linux guests with a serial console | Windows, other architectures ([ARM64 is proposed](10-arm64-guests.md)), graphics, audio, USB |
+| x86_64 Linux guests with a serial console; [ARM64](10-arm64-guests.md) ones next | Windows, other architectures, graphics, audio, USB |
 | Several saved VMs, one running at a time | Several running VMs, more than one CPU |
 | Persistent disks, snapshots of stopped VMs | Saving a running VM |
 | Outgoing network, port forwarding, shared folders | Bridged network, running in the background |
 | Images from a catalogue, a URL or Files | Container images, UTM packages |
 
-"UTM-like" means the way VMs and images are managed. It does not mean UTM's range of guests: most UTM images are
-for ARM or need a display, and will not run here.
+"UTM-like" means the way VMs and images are managed. It does not mean UTM's range of guests: many UTM images
+need a display, and will not run here.
 
 ## Architecture
 
@@ -69,7 +69,7 @@ barriers: WebKit's sandbox and those servers' checks.
 | D1 | Kohei Tokunaga's wasm TCG backend, v4 series | Does what the goal describes. Not merged upstream when we pinned it |
 | D2 | `--enable-wasm64-32bit-address-limit` | WebKit lacks Memory64. Keeps 64-bit guests, capped at 4 GiB |
 | D3 | Serve the page from `http://127.0.0.1` | `SharedArrayBuffer` is available there, and not on a custom scheme |
-| D4 | x86_64 Linux over a serial console | One target that works. Other guests multiply testing |
+| D4 | x86_64 Linux over a serial console, then ARM64 | One target that works first. ARM64 was added on 2026-12-27 for images that exist only for it |
 | D5 | iPadOS 26 or later; test on 27 | Few engine versions to support |
 | D6 | Asyncify | QEMU's coroutines on wasm are built on it |
 | D7 | iPad only | Decided 2026-12-27. iPhones have less memory, and memory is the tightest limit |

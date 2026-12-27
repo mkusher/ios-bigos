@@ -26,10 +26,10 @@ in [09-vm-library.md](spec/09-vm-library.md); it can rename itself.
 | T12 | iPad: 10 minutes under load with memory recorded | [04](spec/04-verification.md) | `tests/app.mjs`, `results/` | iPad | — | open |
 | T13 | Review UTM gallery and probe ready-to-boot images | [S3 results](../spikes/s3-gallery/README.md) | `spikes/s3-gallery/` | T2 | `library` | done |
 | T14 | Spec for ARM64 guests | [10](spec/10-arm64-guests.md) | `docs/spec/10-arm64-guests.md`, its links in `00-overview.md` | — | `arm64` | done |
-| T15 | Spike S4: ARM64 engine on the Mac, with and without P10. Ends at the gate | [10](spec/10-arm64-guests.md#step-1-spike) | `spikes/s4-arm64/` | T14 | — | open |
-| T16 | ARM64: engine build, patches P9 and P10, bundled guest | [10](spec/10-arm64-guests.md#engine) | `engine/`, `tools/licenses.txt`, `tests/` | T5, T15 passed | — | open |
-| T17 | ARM64: page, bridge, library | [10](spec/10-arm64-guests.md#files-and-page) | `web/controller.js`, `app/Bigos/{Bridge,VMLibrary,ContentView}.swift`, `tests/` | T6, T16 | — | open |
-| T18 | ARM64: UEFI and downloaded images | [10](spec/10-arm64-guests.md#step-3-uefi-and-downloaded-images) | `engine/`, `catalog/` | T10, T17 | — | open |
+| T15 | Spike S4: ARM64 engine on the Mac, boots Alpine and Debian through UEFI. Ends at the gate | [10](spec/10-arm64-guests.md#step-1-spike) | `spikes/s4-arm64/` | T14 | — | open |
+| T16 | ARM64: engine build, patches P9 and P10, firmware, test guest | [10](spec/10-arm64-guests.md#engine) | `engine/`, `tools/licenses.txt`, `tests/` | T15 passed | — | open |
+| T17 | ARM64: page, bridge, architecture detection, import of local images | [10](spec/10-arm64-guests.md#step-2-import-in-the-app) | `web/controller.js`, `app/Bigos/{Bridge,VMLibrary,ContentView,LocalMedia}.swift`, `tests/` | T6, T16, T20 | — | open |
+| T18 | ARM64: catalogue entries | [10](spec/10-arm64-guests.md#step-3-catalogue) | `catalog/` | T10, T17 | — | open |
 | T19 | Find the disk read error that hung 1 of 6 Alpine boots. Blocks writable disks | [S2 results](../spikes/s2-socket-devices/README.md#problems-found) | `spikes/s2-socket-devices/`, `engine/` | T5 | `specs` | done: a reply over 3 s late causes it. Source of the stall unknown, see D-T9 and SV11 |
 | T20 | New VM from local ISO, raw or QCOW2, persistent boot disks | 09 | `app/Bigos/{ContentView,VMLibrary,VMController,LocalMedia*}.swift`, `tests/{library,local-media}.*` | T3, T19 | `library` | done: T7 should extend the existing LocalMediaDisk service |
 | T21 | Adaptive wasm heap for 256, 512 and 1024 MiB guests | 01 | RAM settings, engine packaging and memory tests | T3 | `library` | done: WebKit and iPad Simulator; physical memory pressure untested |

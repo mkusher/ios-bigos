@@ -81,7 +81,7 @@ extra space until the guest writes.
 - **I3 Detect the format from the contents**, not from the name. Convert qcow2 as described in [storage](06-storage.md#importing-qcow2).
 - **I4 Check space** before downloading and again before converting, using the image's virtual size only as the sparse limit.
 - **I5 Atomic.** Work in `Downloads/`, then move the finished folder into `Images/`. A crash leaves no half image in the list.
-- **I6 Architecture.** Refuse catalogue entries that are not x86_64. Warn if an imported boot disk is clearly for ARM.
+- **I6 Architecture.** Until [ARM64 guests](10-arm64-guests.md) are built, refuse catalogue entries that are not x86_64. Warn if an imported boot disk is clearly for ARM.
 - **I7 Delete** is always possible: VMs have their own clone. An ISO attached to a VM asks first.
 
 ### Catalogue
