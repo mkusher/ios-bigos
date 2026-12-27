@@ -1,0 +1,215 @@
+tcg/wasm64: add run-time JIT settings, counters and compile-failure fallback
+
+Spec: docs/spec/01-engine.md, patches P1-P3.
+
+--- a/tcg/wasm64.c	2026-12-27 12:17:16
++++ b/tcg/wasm64.c	2026-12-27 12:17:38
+@@ -29,6 +29,57 @@
+ /* TBs executed more than this value will be compiled to wasm */
+ #define INSTANTIATE_NUM 1500
+ 
++/*
++ * The maximum number of instances that can exist simultaneously
++ *
++ * If this limit is reached and a new instance is required, older instances are
++ * removed to allow creation of new ones without exceeding the browser's limit.
++ */
++#define MAX_INSTANCES 12000
++
++/* Set from JS before main() runs, constant afterwards. */
++static bool jit_enabled = true;
++static int jit_threshold = INSTANTIATE_NUM;
++static int jit_max_instances = MAX_INSTANCES;
++
++EMSCRIPTEN_KEEPALIVE void bigos_jit_configure(int enabled, int threshold,
++                                              int max_instances);
++void bigos_jit_configure(int enabled, int threshold, int max_instances)
++{
++    jit_enabled = enabled;
++    jit_threshold = MAX(threshold, 1);
++    jit_max_instances = MIN(MAX(max_instances, 2), MAX_INSTANCES);
++}
++
++/*
++ * Written by the vCPU thread and read by the page at any time. The counters are
++ * only approximate if there is more than one vCPU thread.
++ */
++enum {
++    STAT_TB_EXEC_TCI,        /* dispatcher entries that ran on TCI */
++    STAT_TB_EXEC_WASM,       /* dispatcher entries that ran a Wasm instance */
++    STAT_MODULES_COMPILED,
++    STAT_MODULE_BYTES,
++    STAT_COMPILE_NS,         /* synchronous compile and instantiate time */
++    STAT_COMPILE_FAILURES,
++    STAT_INSTANCES_EVICTED,
++    STAT_INSTANCES_COLLECTED,
++    STAT_LIVE_INSTANCES,
++    STAT_COUNT,
++};
++static uint64_t jit_stats[STAT_COUNT];
++
++static inline void stat_add(int idx, uint64_t v)
++{
++    qatomic_set(&jit_stats[idx], jit_stats[idx] + v);
++}
++
++EMSCRIPTEN_KEEPALIVE double bigos_jit_stat(int idx);
++double bigos_jit_stat(int idx)
++{
++    return idx >= 0 && idx < STAT_COUNT ? qatomic_read(&jit_stats[idx]) : -1;
++}
++
+ #define EM_JS_PRE(ret, name, args, body...) EM_JS(ret, name, args, body)
+ 
+ #define DEC_PTR(p) bigintToI53Checked(p)
+@@ -56,13 +107,22 @@
+             DEC_PTR(import_vec_begin) + i * 8, true);
+         helper[i] = wasmTable.get(ENC_WASM_TABLE_IDX(idx));
+     }
+-    const mod = new WebAssembly.Module(new Uint8Array(wasm));
+-    const inst = new WebAssembly.Instance(mod, {
++    let inst;
++    try {
++        const mod = new WebAssembly.Module(new Uint8Array(wasm));
++        inst = new WebAssembly.Instance(mod, {
+             "env" : {
+                 "memory" : wasmMemory,
+             },
+             "helper" : helper,
+-    });
++        });
++    } catch (e) {
++        if (!Module.__wasm_tb.failure_logged) {
++            Module.__wasm_tb.failure_logged = true;
++            console.error("TB compile failed: " + e);
++        }
++        return ENC_PTR(0);
++    }
+ 
+     Module.__wasm_tb.inst_gc_registry.register(inst, "tbinstance");
+ 
+@@ -321,8 +381,12 @@
+  */
+ static inline bool inc_counter(void *tb_ptr)
+ {
+-    int32_t counter = get_counter_local(tb_ptr);
+-    if ((counter >= 0) && (counter < INSTANTIATE_NUM)) {
++    int32_t counter;
++    if (!jit_enabled) {
++        return false;
++    }
++    counter = get_counter_local(tb_ptr);
++    if ((counter >= 0) && (counter < jit_threshold)) {
+         set_counter_local(tb_ptr, counter + 1);
+     } else {
+         return true; /* enter to wasm TB */
+@@ -686,14 +750,6 @@
+     }
+ }
+ 
+-/*
+- * The maximum number of instances that can exist simultaneously
+- *
+- * If this limit is reached and a new instance is required, older instances are
+- * removed to allow creation of new ones without exceeding the browser's limit.
+- */
+-#define MAX_INSTANCES 12000
+-
+ static int instances_global;
+ 
+ /* Avoid overwrapping of begin/end pointers */
+@@ -711,6 +767,9 @@
+     instances_end  = (instances_end + 1) % INSTANCES_BUF_MAX;
+ 
+     qatomic_inc(&instances_global);
++    stat_add(STAT_MODULES_COMPILED, 1);
++    qatomic_set(&jit_stats[STAT_LIVE_INSTANCES],
++                qatomic_read(&instances_global));
+ }
+ 
+ static __thread int instance_pending_gc;
+@@ -735,11 +794,12 @@
+         instances_begin = (instances_begin + 1) % INSTANCES_BUF_MAX;
+     }
+     instance_pending_gc += num;
++    stat_add(STAT_INSTANCES_EVICTED, num);
+ }
+ 
+ static bool can_add_instance(void)
+ {
+-    return qatomic_read(&instances_global) < MAX_INSTANCES;
++    return qatomic_read(&instances_global) < jit_max_instances;
+ }
+ 
+ static wasm_tb_func get_instance_from_tb(void *tb_ptr)
+@@ -753,7 +813,7 @@
+          * This TB was instantiated before, but has been removed. Set counter to
+          * the max value so that this will be instantiated.
+          */
+-        set_counter_local(tb_ptr, INSTANTIATE_NUM);
++        set_counter_local(tb_ptr, jit_threshold);
+         set_info_local(tb_ptr, NULL);
+         return NULL;
+     }
+@@ -765,6 +825,9 @@
+     if (instance_done_gc > 0) {
+         qatomic_sub(&instances_global, instance_done_gc);
+         instance_pending_gc -= instance_done_gc;
++        stat_add(STAT_INSTANCES_COLLECTED, instance_done_gc);
++        qatomic_set(&jit_stats[STAT_LIVE_INSTANCES],
++                    qatomic_read(&instances_global));
+         instance_done_gc = 0;
+     }
+ }
+@@ -828,11 +891,13 @@
+             /*
+              * Call the Wasm instance
+              */
++            stat_add(STAT_TB_EXEC_WASM, 1);
+             res = call_wasm_tb(tb_func, &ctx);
+         } else if (!inc_counter(ctx.tb_ptr)) {
+             /*
+              * Run it on TCI because the counter value is small
+              */
++            stat_add(STAT_TB_EXEC_TCI, 1);
+             res = tcg_qemu_tb_exec_tci(env);
+         } else if (!can_add_instance()) {
+             /*
+@@ -841,18 +906,35 @@
+              */
+             remove_old_instances();
+             check_gc_completion();
++            stat_add(STAT_TB_EXEC_TCI, 1);
+             res = tcg_qemu_tb_exec_tci(env);
+         } else {
+             /*
+              * Instantiate and run the Wasm module
+              */
+             struct WasmTBHeader *header = (struct WasmTBHeader *)ctx.tb_ptr;
++            double start = emscripten_get_now();
+             tb_func = (wasm_tb_func)instantiate_wasm(header->wasm_ptr,
+                                                      header->wasm_size,
+                                                      header->import_ptr,
+                                                      header->import_size);
+-            add_instance(tb_func, ctx.tb_ptr);
+-            res = call_wasm_tb(tb_func, &ctx);
++            if (!tb_func) {
++                /*
++                 * The engine refused the module, e.g. because it is out of
++                 * memory. Stay on TCI and retry after another round.
++                 */
++                stat_add(STAT_COMPILE_FAILURES, 1);
++                stat_add(STAT_TB_EXEC_TCI, 1);
++                set_counter_local(ctx.tb_ptr, 0);
++                res = tcg_qemu_tb_exec_tci(env);
++            } else {
++                stat_add(STAT_COMPILE_NS,
++                         (emscripten_get_now() - start) * 1e6);
++                stat_add(STAT_MODULE_BYTES, header->wasm_size);
++                add_instance(tb_func, ctx.tb_ptr);
++                stat_add(STAT_TB_EXEC_WASM, 1);
++                res = call_wasm_tb(tb_func, &ctx);
++            }
+         }
+         if (!ctx.tb_ptr) {
+             return res;

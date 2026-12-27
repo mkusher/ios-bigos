@@ -1,0 +1,18 @@
+#!/bin/sh
+# Deterministic output: any difference between JIT and interpreter runs is a translation bug.
+cd /tmp || exit 1
+data() { seq 1 "$1"; }
+step() { echo "CHECK $1 $2"; }
+sum() { cut -d' ' -f1; }
+step sha256 "$(data 60000 | sha256sum | sum)"
+step sha512 "$(data 60000 | sha512sum | sum)"
+step md5 "$(data 60000 | md5sum | sum)"
+data 60000 > sc.txt; gzip -c sc.txt > sc.gz
+step gzip "$(md5sum < sc.gz | sum)"
+step gunzip "$(gunzip -c sc.gz | md5sum | sum)"
+step sort "$(awk 'BEGIN{x=12345;for(i=0;i<20000;i++){x=(x*1103515245+12345)%2147483648;print x}}' | sort -n | md5sum | sum)"
+step float "$(awk 'BEGIN{s=0;for(i=1;i<20000;i++)s+=sin(i)*sqrt(i)/exp(1/i);printf "%.12f",s}')"
+i=0; h=1; while [ $i -lt 5000 ]; do h=$(( (h * 6364136223846793005 + i) ^ (h >> 7) )); i=$((i+1)); done
+step int64 $h
+rm -f sc.txt sc.gz
+echo "CHECK done"

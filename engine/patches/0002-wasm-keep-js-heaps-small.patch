@@ -1,0 +1,125 @@
+wasm: keep WebKit JS heaps small
+
+Shrink the Wasm memory and make garbage collections due regularly.
+Measurements: spikes/s1-shared-memory-gc.
+
+diff -urN a/configs/meson/emscripten.txt b/configs/meson/emscripten.txt
+--- a/configs/meson/emscripten.txt	2026-01-26 07:38:55.000000000 +0000
++++ b/configs/meson/emscripten.txt	2026-12-27 12:01:34.722432042 +0000
+@@ -4,5 +4,5 @@
+ objc_args = ['-pthread']
+ # -sPROXY_TO_PTHREAD link time flag always requires -pthread even during
+ # configuration so explicitly add the flag here.
+-c_link_args = ['-pthread','-sASYNCIFY=1','-sPROXY_TO_PTHREAD=1','-sFORCE_FILESYSTEM','-sALLOW_TABLE_GROWTH','-sTOTAL_MEMORY=2GB','-sWASM_BIGINT','-sEXPORT_ES6=1','-sASYNCIFY_IMPORTS=ffi_call_js','-sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,TTY,FS']
+-cpp_link_args = ['-pthread','-sASYNCIFY=1','-sPROXY_TO_PTHREAD=1','-sFORCE_FILESYSTEM','-sALLOW_TABLE_GROWTH','-sTOTAL_MEMORY=2GB','-sWASM_BIGINT','-sEXPORT_ES6=1','-sASYNCIFY_IMPORTS=ffi_call_js','-sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,TTY,FS']
++c_link_args = ['-pthread','-sASYNCIFY=1','-sPROXY_TO_PTHREAD=1','-sFORCE_FILESYSTEM','-sALLOW_TABLE_GROWTH','-sTOTAL_MEMORY=384MB','-sWASM_BIGINT','-sEXPORT_ES6=1','-sASYNCIFY_IMPORTS=ffi_call_js','-sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,TTY,FS']
++cpp_link_args = ['-pthread','-sASYNCIFY=1','-sPROXY_TO_PTHREAD=1','-sFORCE_FILESYSTEM','-sALLOW_TABLE_GROWTH','-sTOTAL_MEMORY=384MB','-sWASM_BIGINT','-sEXPORT_ES6=1','-sASYNCIFY_IMPORTS=ffi_call_js','-sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,TTY,FS']
+diff -urN a/include/qemu/wasm-gc.h b/include/qemu/wasm-gc.h
+--- a/include/qemu/wasm-gc.h	1970-01-01 00:00:00.000000000 +0000
++++ b/include/qemu/wasm-gc.h	2026-12-27 12:01:34.724066042 +0000
+@@ -0,0 +1,18 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef QEMU_WASM_GC_H
++#define QEMU_WASM_GC_H
++
++/*
++ * WebKit counts the shared Wasm memory into the JS heap size of every worker,
++ * several times over, and scales the garbage collection threshold with it. A
++ * busy worker can so accumulate gigabytes of garbage (exceptions thrown for
++ * longjmp, BigInts, argument arrays) before the first collection.
++ *
++ * Call this regularly from threads that never return to their event loop. At
++ * most every 100 ms, it allocates and drops a large ArrayBuffer. Its pages are
++ * never touched, so it costs address space only, but it counts towards the
++ * threshold and makes a collection due.
++ */
++void wasm_gc_nudge(void);
++
++#endif
+diff -urN a/tcg/wasm64.c b/tcg/wasm64.c
+--- a/tcg/wasm64.c	2026-12-27 12:01:34.716567208 +0000
++++ b/tcg/wasm64.c	2026-12-27 12:01:34.727935708 +0000
+@@ -25,6 +25,7 @@
+ #include <ffi.h>
+ #include <emscripten.h>
+ #include "wasm64.h"
++#include "qemu/wasm-gc.h"
+ 
+ /* TBs executed more than this value will be compiled to wasm */
+ #define INSTANTIATE_NUM 1500
+@@ -845,14 +846,37 @@
+     };
+ });
+ 
++EM_JS_PRE(void, wasm_gc_nudge_js, (void),
++{
++    try {
++        new ArrayBuffer(Math.min(HEAP8.length * 2, 0x40000000));
++    } catch (e) {
++        /* Out of address space: a collection is due anyway. */
++    }
++});
++
++void wasm_gc_nudge(void)
++{
++    static __thread double last;
++    double now = emscripten_get_now();
++    if (now - last >= 100) {
++        last = now;
++        wasm_gc_nudge_js();
++    }
++}
++
+ #define MAX_EXEC_NUM 50000
+ static __thread int exec_cnt = MAX_EXEC_NUM;
++static __thread unsigned int tci_entries;
+ static inline void trysleep(void)
+ {
+     /*
+      * Even during running TBs continuously, try to return the control
+      * to the browser periodically and allow browsers doing tasks.
+      */
++    if ((exec_cnt & 1023) == 0) {
++        wasm_gc_nudge();
++    }
+     if (--exec_cnt == 0) {
+         if (!can_add_instance()) {
+             emscripten_sleep(0);
+@@ -898,6 +922,13 @@
+              * Run it on TCI because the counter value is small
+              */
+             stat_add(STAT_TB_EXEC_TCI, 1);
++            /*
++             * TCI runs chained TBs without coming back here, so entries are
++             * rare under load: about one per guest interrupt.
++             */
++            if ((++tci_entries & 15) == 0) {
++                wasm_gc_nudge();
++            }
+             res = tcg_qemu_tb_exec_tci(env);
+         } else if (!can_add_instance()) {
+             /*
+diff -urN a/util/main-loop.c b/util/main-loop.c
+--- a/util/main-loop.c	2026-01-26 07:38:55.000000000 +0000
++++ b/util/main-loop.c	2026-12-27 12:01:34.720869083 +0000
+@@ -30,6 +30,9 @@
+ #include "exec/icount.h"
+ #include "system/replay.h"
+ #include "qemu/main-loop.h"
++#ifdef EMSCRIPTEN
++#include "qemu/wasm-gc.h"
++#endif
+ #include "qemu/aio.h"
+ #include "block/thread-pool.h"
+ #include "qemu/error-report.h"
+@@ -298,6 +301,10 @@
+     GMainContext *context = g_main_context_default();
+     int ret;
+ 
++#ifdef EMSCRIPTEN
++    wasm_gc_nudge();
++#endif
++
+     g_main_context_acquire(context);
+ 
+     glib_pollfds_fill(&timeout);

@@ -1,0 +1,12 @@
+#!/bin/sh
+# bench NAME: prints BENCH-START/BENCH-END; the host page does the timing.
+cd /tmp || exit 1
+[ -f b.bin ] || { seq 1 2500000 | head -c 16777216 > b.bin; }
+echo "BENCH-START $1"
+case "$1" in
+  sha256) sha256sum b.bin ;;
+  gzip) gzip -c b.bin > b.gz && gunzip -c b.gz | md5sum; rm -f b.gz ;;
+  fork) i=0; while [ $i -lt 500 ]; do /bin/true; i=$((i+1)); done ;;
+  *) echo "unknown: $1" ;;
+esac
+echo "BENCH-END $1"

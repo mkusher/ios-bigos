@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="1024" height="1024">
+  <title>Simmer — Bigos</title>
+  <path fill="#073e40" d="M0 0h256v256H0z"/>
+  <g fill="none" stroke="#fff1cd" stroke-width="11" stroke-linecap="round">
+    <path d="M112 83c-10-12-7-26 8-33 10-5 14-10 13-17"/>
+    <circle cx="139" cy="65" r="15"/>
+    <path d="M144 71l11 11"/>
+  </g>
+  <path fill="#fff1cd" d="M51 125h154v13h14a8 8 0 0 1 0 16h-15l-4 19c-5 24-24 39-48 39h-48c-24 0-43-15-48-39l-4-19H37a8 8 0 0 1 0-16h14z"/>
+  <ellipse cx="128" cy="125" rx="77" ry="31" fill="#fff1cd"/>
+  <ellipse cx="128" cy="125" rx="66" ry="21" fill="#703023"/>
+  <g fill="none" stroke="#ffba40" stroke-width="9" stroke-linecap="round">
+    <path d="M76 126q8-10 21-8t23-5M98 136c20-12 30 1 49-10M153 115q13-2 23 5"/>
+  </g>
+  <g fill="#fa593a" stroke="#703023" stroke-width="4">
+    <ellipse cx="95" cy="115" rx="16" ry="12" transform="rotate(-20 95 115)"/>
+    <ellipse cx="158" cy="128" rx="17" ry="12" transform="rotate(12 158 128)"/>
+  </g>
+  <path fill="#8bc479" d="M123 122q-2-29 36-32-3 32-36 32"/>
+  <path fill="none" stroke="#073e40" stroke-width="4" stroke-linecap="round" d="M123 122l19-16"/>
+  <path fill="none" stroke="#073e40" stroke-width="10" stroke-linecap="round" d="M103 166v6q0 17 17 17h16q17 0 17-17v-6"/>
+</svg>

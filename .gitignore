@@ -1,0 +1,10 @@
+node_modules/
+engine/.cache/
+web/engine/
+web/vendor/
+test-results/
+playwright-report/
+results/
+.DS_Store
+xcuserdata/
+DerivedData/

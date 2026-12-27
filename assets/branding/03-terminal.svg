@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="1024" height="1024">
+  <title>Terminal — Bigos</title>
+  <path fill="#191934" d="M0 0h256v256H0z"/>
+  <path stroke="#ffe8be" stroke-width="12" fill="none" d="M108 74V60H96V44h12V32m44 42V60h-12V44h12V32"/>
+  <path fill="#ffbf42" d="M52 120v-16h40v-4h20v-8h16V80h24v20h16v4h28v16z"/>
+  <g fill="#ff563e" stroke="#191934" stroke-width="6">
+    <path d="M68 116V96h8V84h24v12h8v20zM148 116V96h8V84h24v12h8v20z"/>
+  </g>
+  <path fill="#ffe8be" d="M80 96h10v10H80zm80 0h10v10h-10z"/>
+  <path fill="#ff643c" d="M48 124h160v12h20v16h-20v36h-12v12h-12v12H72v-12H60v-12H48v-36H28v-16h20z"/>
+  <path fill="#ff9261" d="M44 116h168v12H44z"/>
+  <path fill="#191934" d="M72 140h112v40h-10v10H82v-10H72z"/>
+  <path fill="none" stroke="#ffe8be" stroke-width="9" stroke-linejoin="round" d="M94 151l16 14-16 14m30-4h35"/>
+</svg>

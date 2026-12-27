@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>S0 WebKit host probe</title>
+<script>
+// Reports what this origin is allowed to do, then runs the TB benchmark in a worker.
+const post = (m) => webkit.messageHandlers.probe.postMessage(JSON.stringify(m));
+const attempt = (f) => { try { return f(); } catch (e) { return `${e.name}: ${e.message}`; } };
+const header = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0];
+
+post({
+  kind: 'env',
+  origin: location.origin,
+  isSecureContext,
+  crossOriginIsolated: self.crossOriginIsolated,
+  sharedArrayBuffer: typeof SharedArrayBuffer,
+  sharedMemory2GiB: attempt(() =>
+    new WebAssembly.Memory({ initial: 32768, maximum: 32768, shared: true }).buffer.byteLength),
+  // (memory i64 1)
+  memory64: attempt(() => WebAssembly.validate(new Uint8Array([...header, 5, 3, 1, 4, 1]))),
+  jspi: typeof WebAssembly.Suspending === 'function',
+  opfs: typeof navigator.storage?.getDirectory,
+  hardwareConcurrency: navigator.hardwareConcurrency,
+  userAgent: navigator.userAgent,
+});
+
+const runWorker = (url) => new Promise((resolve) => {
+  const w = new Worker(url);
+  w.onmessage = (e) => { if (e.data.kind === 'done') { if (e.data.error) post({ kind: 'error', url, error: e.data.error }); w.terminate(); resolve(); } else post(e.data); };
+  w.onerror = (e) => { post({ kind: 'error', url, error: e.message || 'worker error' }); resolve(); };
+});
+
+// Real test for wasm threads: does a write made in a worker show up here?
+const memoryIsShared = () => new Promise((resolve) => {
+  const m = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+  const w = new Worker('share-worker.js');
+  const finish = (v) => { w.terminate(); resolve(v); };
+  w.onmessage = () => finish(new Int32Array(m.buffer)[0] === 42);
+  w.onerror = (e) => finish(`worker error: ${e.message}`);
+  setTimeout(() => finish('no reply in 3 s (message not deliverable)'), 3000);
+  try { w.postMessage(m); } catch (e) { finish(`${e.name}: ${e.message}`); }
+});
+
+(async () => {
+  if (location.hash === '#write') {
+    const bytes = new Uint8Array(new WebAssembly.Memory({initial: 32768, maximum: 32768, shared: true}).buffer);
+    // Reproducible, varied data so repeated zero pages don't mask memory use.
+    const words = new Uint32Array(bytes.buffer);
+    let seed = 123456789;
+    for (let i = 0; i < words.length; i++) {
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+      words[i] = seed;
+      if ((i + 1) % (16 * 1024 * 1024) === 0) {
+        post({kind: 'written', MiB: (i + 1) / 262144});
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+    return post({kind: 'done'});
+  }
+  const shared = await memoryIsShared();
+  post({ kind: 'threads', memoryIsShared: shared });
+  if (location.hash === '#resume') {
+    let hiddenAt;
+    document.addEventListener('visibilitychange', async () => {
+      if (document.hidden) {
+        hiddenAt = Date.now();
+        post({kind: 'hidden'});
+      } else if (hiddenAt) {
+        const elapsedMs = Date.now() - hiddenAt;
+        post({kind: 'resumed', elapsedMs, memoryIsShared: await memoryIsShared()});
+        post({kind: 'done'});
+      }
+    });
+    return post({kind: 'readyToBackground'});
+  }
+  if (shared === true) { await runWorker('bench-worker.js'); await runWorker('gc-worker.js'); }
+  post({ kind: 'done' });
+})().catch(error => { post({kind: 'error', error: String(error)}); post({kind: 'done'}); });
+</script>
