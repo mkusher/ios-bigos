@@ -37,7 +37,7 @@ It boots to a shell on an iPad Air 13-inch (M3) with iPadOS 27.2.1. First measur
 | Start 500 processes | 74.2 s | 15.4 s | 4.8× |
 
 These are preliminary, and the interpreter column is a single run. See
-[verification](docs/spec/04-verification.md#first-ipad-run-2026-12-27) for the method.
+[the results](docs/poc-results.md#first-ipad-run) for the method.
 
 **Known limits**
 
@@ -73,7 +73,7 @@ These are preliminary, and the interpreter column is a single run. See
   console to the terminal. Terminal output stays in the page; the app only exchanges control messages and key presses.
   The page also runs without the app, in a desktop browser.
 - **Engine** ([`engine/`](engine)): QEMU with Kohei Tokunaga's WebAssembly backend, which is not merged upstream, plus
-  three patches of our own. They add JIT settings and counters, keep memory in check, and stop dropped code from being
+  four patches of our own. They add JIT settings and counters, keep memory in check, and stop dropped code from being
   recompiled too eagerly. It is built with Emscripten's
   [Asyncify](https://emscripten.org/docs/porting/asyncify.html), which lets wasm code pause and resume; QEMU's
   coroutines depend on it. The cost is a larger and slower engine.
@@ -139,8 +139,8 @@ measures the right process. Tests use port 8088; set `BIGOS_TEST_PORT` to change
 | [`tools/`](tools) | Scripts that copy the page's libraries and check the license files |
 | [`assets/branding/`](assets/branding) | Logos |
 
-For more detail, start with the [overview](docs/spec/00-overview.md), then the [engine](docs/spec/01-engine.md),
-[app](docs/spec/02-host-app.md), [bridge](docs/spec/03-bridge.md) and [verification](docs/spec/04-verification.md) specs.
+For more detail, start with the [overview](docs/spec/00-overview.md), which lists all specs. Open work and who is doing it
+is in [tasks.md](docs/tasks.md).
 
 ## Credits
 

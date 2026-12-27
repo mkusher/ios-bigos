@@ -1,126 +1,121 @@
-# ios-bigos POC: overview
+# Bigos Shell: overview
 
-Status (2026-12-27): **M0 passed on iPad. The app in `app/` now boots the M1 engine on the same iPad. The M1 and M2 checklists are still open.**
+An iPad app that runs Linux virtual machines. QEMU is compiled to WebAssembly and runs inside a `WKWebView`. Hot guest code
+becomes new wasm modules at run time, which WebKit compiles to machine code. This works because an ordinary app may not
+create executable memory, but WebKit's content process may.
 
-The [physical iPad probe](../../spikes/m0-ios/README.md) demonstrated the WebKit features required
-for this approach. It ran synthetic wasm modules. Guest correctness, stability and JIT speedup remain open.
+The [proof of concept](../poc-results.md) showed that this is fast enough. It is now being extended into a usable app:
+persistent VMs, images from the internet, networking and shared folders.
 
-## Goal
+**Who does what is in [tasks.md](../tasks.md).** Claim a task there before starting it.
 
-An iOS/iPadOS app that runs a VM with QEMU compiled to WebAssembly inside a `WKWebView`. Hot guest code is
-translated to new wasm modules at run time, which WebKit then compiles to machine code.
+## Specs
 
-This works because an ordinary app may not create executable memory, but WebKit's content process may. Any wasm
-module handed to WebKit gets its optimising compiler, with no special entitlement for the app.
-
-**The POC answers one question: on a real device, is QEMU with run-time wasm modules fast and stable enough to be
-worth building a product on?**
+| Spec | Covers | State |
+|---|---|---|
+| [01 Engine](01-engine.md) | QEMU build, patches, JIT, memory budget | Built; changes needed |
+| [02 Host app](02-host-app.md) | Page server, web view, VM lifecycle, code structure | Built; being extended |
+| [03 Bridge](03-bridge.md) | Messages between app and page | Version 1 built, version 2 designed |
+| [04 Verification](04-verification.md) | Tests and exit checks per phase | — |
+| [05 Device transport](05-device-transport.md) | How QEMU reaches files and sockets in the app | Proven in a spike |
+| [06 Storage](06-storage.md) | Disks, snapshots, qcow2 import | Designed, reading proven |
+| [07 Network](07-network.md) | NAT, port forwarding | Designed, frames proven |
+| [08 File sharing](08-file-sharing.md) | iPad folders in the guest | Designed |
+| [09 VM library](09-vm-library.md) | Managing VMs, downloading images | First part in progress |
+| [10 ARM64 guests](10-arm64-guests.md) | A second guest architecture | Proposed; a spike decides |
 
 ## Scope
 
 | In | Out |
 |---|---|
-| One bundled x86_64 Linux guest (kernel + BusyBox) | User-supplied images, ISO install, Windows |
-| Serial terminal | Graphics, audio, USB |
-| 1 vCPU | SMP |
-| JIT on/off switch and live counters | Snapshots, persistent disks |
-| iPhone and iPad, foreground only | Networking, background execution, App Store release |
+| iPad, iPadOS 26 or later, app in the foreground | iPhone |
+| x86_64 Linux guests with a serial console | Windows, other architectures ([ARM64 is proposed](10-arm64-guests.md)), graphics, audio, USB |
+| Several saved VMs, one running at a time | Several running VMs, more than one CPU |
+| Persistent disks, snapshots of stopped VMs | Saving a running VM |
+| Outgoing network, port forwarding, shared folders | Bridged network, running in the background |
+| Images from a catalogue, a URL or Files | Container images, UTM packages |
+
+"UTM-like" means the way VMs and images are managed. It does not mean UTM's range of guests: most UTM images are
+for ARM or need a display, and will not run here.
 
 ## Architecture
 
 ```
-┌ App process (Swift) ─────────────────────────────┐
-│ SwiftUI shell ── VMController ── LoopbackServer  │  static bundle files, COOP/COEP headers
-└──────────┬──────────────────────────┬────────────┘
-     bridge│(03-bridge.md)            │http://127.0.0.1:<port>
-┌ WebContent process (WebKit, has JIT)┴────────────┐
-│ Page: xterm.js, controller                       │
-│ Workers (Emscripten pthreads):                   │
-│   QEMU main loop · I/O · vCPU thread             │
-│     vCPU: guest code → TCG IR → TCI (cold)       │
-│                               → new wasm (hot)   │
-│ Shared wasm memory: guest RAM, QEMU heap, TBs    │
-└──────────────────────────────────────────────────┘
+┌ App process (Swift) ─────────────────────────────────────────────────┐
+│ Library UI ── VMLibrary ── ImageStore ── downloads                   │
+│     │                                                                │
+│ VMController ── LoopbackServer (page and engine, public)             │
+│     │       └── DeviceServer (token)                                 │
+│     │             ├ disk ──── NBD ───── sparse files                 │
+│     │             ├ net ───── frames ── libslirp ─┬─ internet        │
+│     │             └ control ─ QMP                 └─ 9P file server ─┼─ shared folders
+└─────┼───────────────────┬────────────────────────────────────────────┘
+      │ bridge            │ WebSockets on 127.0.0.1
+┌─────┴───────────────────┴──── Web process (WebKit, has the JIT) ─────┐
+│ Page: controller.js, xterm.js, Emscripten sockets                    │
+│ Workers: QEMU main loop, I/O, virtual CPU                            │
+│ Shared wasm memory: guest RAM, QEMU heap, code cache                 │
+└──────────────────────────────────────────────────────────────────────┘
 ```
+
+The rule behind it: **the web process computes, the app process owns everything outside.** Files, sockets and permissions
+stay in the app, behind servers for standard protocols. A bug in QEMU, which runs untrusted guest code, then meets two
+barriers: WebKit's sandbox and those servers' checks.
 
 ## Decisions
 
-| # | Decision | Why | Alternative kept open |
-|---|---|---|---|
-| D1 | Use Kohei Tokunaga's wasm64 TCG backend, v4 series | It already does what the goal describes. QEMU master has no wasm backend; the series is not merged | A newer port, e.g. in `thingino/qemu-web` |
-| D2 | Build with `--enable-wasm64-32bit-address-limit` | Memory64 failed validation on macOS and iPadOS 27.2.1. This keeps 64-bit guests but emits wasm32, capped at 4 GiB | Native wasm64 once supported |
-| D3 | Serve the page from `http://127.0.0.1` | Both S0 and M0 exposed `SharedArrayBuffer` on loopback and confirmed worker writes | Custom scheme (below) |
-| D4 | Linux on x86_64, serial only | The backend author's sample targets it, so failures are ours and not the guest's | aarch64 or riscv64 guest |
-| D5 | Deployment target iOS 26, primary test OS iOS 27 | Few engine versions to support. The technical floor is about iOS 18, where WebKit's cap on array memory rose from 2 GB to 16 GB | Lower it after the POC |
-| D6 | Asyncify, as upstream | QEMU's wasm coroutines are built on it | JSPI, available from iOS 27 |
-
-**On D3.** The custom scheme needs no server and shared memory works there, but `SharedArrayBuffer` is undefined, so
-Emscripten needs a shim in every worker. WebKit's source also states that scheme-handler loads skip COOP and
-"cannot stay cross-origin isolated", so this could break in an update. Plain HTTP is safe here: WebKit's Enhanced
-Security heuristic, which can disable the JIT, exempts loopback addresses.
-
-## Milestones
-
-Each one ends with a go/no-go check, defined in [04-verification.md](04-verification.md).
-
-| | Deliverable | Risk it retires |
+| # | Decision | Why |
 |---|---|---|
-| S0 ✅ | [Host probe on macOS WebKit](../../spikes/s0-webkit-host/README.md) | Isolation, threads, instance limits |
-| M0 ✅ iPad | [Physical iPad Air M3 results](04-verification.md#m0-host-probe-on-a-device) | Worker sharing, compilation, collection and resume on one device |
-| M1 — in progress | QEMU wasm build; boots in Node, then desktop Safari | Toolchain, backend correctness on WebKit |
-| M2 — in progress | Build the iOS app around the verified M1 bundle and boot to a shell | Integration on iPhone and iPad |
-| M3 | JIT vs interpreter measurements on a device | **The POC question** |
-| M4 | JIT tuning, only if M3 shows it is worthwhile | Performance headroom |
+| D1 | Kohei Tokunaga's wasm TCG backend, v4 series | Does what the goal describes. Not merged upstream when we pinned it |
+| D2 | `--enable-wasm64-32bit-address-limit` | WebKit lacks Memory64. Keeps 64-bit guests, capped at 4 GiB |
+| D3 | Serve the page from `http://127.0.0.1` | `SharedArrayBuffer` is available there, and not on a custom scheme |
+| D4 | x86_64 Linux over a serial console | One target that works. Other guests multiply testing |
+| D5 | iPadOS 26 or later; test on 27 | Few engine versions to support |
+| D6 | Asyncify | QEMU's coroutines on wasm are built on it |
+| D7 | iPad only | Decided 2026-12-27. iPhones have less memory, and memory is the tightest limit |
+| D8 | Devices as standard protocols over loopback WebSockets | See [05](05-device-transport.md). Almost no QEMU changes |
+| D9 | One running VM | Memory |
 
-### When to resume iOS work
+## Phases
 
-Finish the [M1 checklist](04-verification.md#m1-engine-build) first. Record the tested manifest and
-JIT-on/off results together. Then create `app/` using the [host spec](02-host-app.md) and
-[bridge contract](03-bridge.md). Keep `spikes/m0-ios/` as a standalone regression probe.
+Each ends with its checks in [verification](04-verification.md). Phase A comes first because everything else adds memory use.
+
+| Phase | Result for the user | Main risk it settles |
+|---|---|---|
+| A Foundation | Same as today, but stable. Engine with working sockets and lower memory use | Does a full distribution fit in an iPad's memory? |
+| B Network | `ping`, `wget` and `apk add` work in the bundled guest | Speed through the page's main thread |
+| C Disks and images | Download Alpine, install it, restart, still there | Data safety, suspension |
+| D File sharing | An iPad folder in the guest | Confinement to the folder |
+| E Finish | Snapshots, more images, clean shutdown everywhere | — |
+
+The VM library with the bundled guest does not depend on phase A and is developed alongside it.
 
 ## Main risks
 
-| Risk | Impact | Response |
-|---|---|---|
-| iOS kills the content process for memory. A WebKit engineer cites a soft limit of about 1.5 GB on iPhone | VM vanishes without an error | **Top risk.** 128 MiB guest, capped TB cache, garbage-collection fix ([P4](01-engine.md#our-patches)). macOS still peaks at up to 1.4 GiB; measure in M2 |
-| WebKit's optimising compiler uses excessive memory on large functions (WebKit bug 304810). Asyncify enlarges functions | Crash shortly after start | Check largest function size in M1; exclude or split offenders |
-| The unmerged backend has bugs that only appear on WebKit | Guest hangs or corrupts data | Compare against interpreter-only mode, which is always available |
-| JIT gain is small because guest code is cold or helper-heavy | POC answer is "no" | M3 measures this directly |
-| Lockdown Mode disables WebAssembly | App cannot run | Detect and explain |
+| Risk | Response |
+|---|---|
+| **iPadOS kills the web process for memory.** The bundled guest peaked at 934 MiB on an iPad. Stock Alpine peaked between 1.1 and 2.3 GB on a Mac | Phase A gate. See the [memory budget](01-engine.md#memory-budget) |
+| A full distribution is slow: Alpine took 230 s to its login prompt on an M4 Mac | Measure on the iPad in phase A. Prefer ready-made disk images over installers. Tune the JIT threshold |
+| The page's main thread carries terminal, disk and network | Measure in B. Fallback: shared-memory queues |
+| Suspension breaks disk connections | Test reconnecting before writable disks ship |
+| The unmerged QEMU backend has bugs | Interpreter mode is always available for comparison |
+| The app becomes a way out of the guest | Token, strict servers, no route to the iPad's own `127.0.0.1` |
 
 ## Before any distribution
 
-Not POC work, but these can stop a release:
-
-- **App Review.** Guideline 4.7 allows "PC emulator apps" to offer games for download. Whether run-time code
-  generation inside WebKit is acceptable under 2.5.2 is untested. Apple rejected UTM SE, which has no JIT, before approving it.
-- **Licensing.** QEMU is GPLv2, and GPL compatibility with App Store terms is disputed. Get legal advice. The build
-  bundles license texts and notices, but does not yet package the complete corresponding source for the GPL and LGPL components, or
-  what is needed to relink the LGPL libraries. The app also has no screen that shows the licenses. Components are listed
-  in [LICENSES.md](../../LICENSES.md).
+- **App Review.** Guideline 4.7 allows "PC emulator apps" to offer games for download. Whether downloading operating systems and
+  generating code inside WebKit is accepted (2.5.2) is untested. Apple rejected UTM SE, which has no JIT, before
+  approving it.
+- **Licensing.** QEMU is GPLv2, and its compatibility with App Store terms is disputed. Get legal advice. The build bundles
+  license texts, but not the complete corresponding source, nor what is needed to relink the LGPL libraries. The app has
+  no screen that shows the licenses. Components are in [LICENSES.md](../../LICENSES.md); add libslirp when it is linked.
+- **Downloaded images** come from their publishers under their own terms. We do not host them.
 
 ## Sources
 
 - Backend series: <https://patchew.org/QEMU/cover.1769407033.git.ktokunaga.mail@gmail.com/>
 - Sample guest and page: <https://github.com/ktock/qemu-wasm-sample/tree/tcgdev64>
 - iOS memory limit: <https://bugs.webkit.org/show_bug.cgi?id=277848>
-- iOS limits survey (third party): <https://github.com/PowerBeef/discpress/blob/main/docs/ios/limits.md>
 - App Review Guidelines: <https://developer.apple.com/app-store/review/guidelines/>
-- WebKit source, `main` on 2026-12-26: `WebPageProxy.cpp`, `EnhancedSecurityTracking.cpp`
-
-## Review — 2026-12-27
-
-**After M0:** The iPad passed the host feasibility check. The following questions remain open:
-
-- **iPhone follow-up — Can the device fit a useful VM?** Agree on a minimum viable fixed heap using the engine budget.
-  Measure how much memory can be written on each device. If a smaller heap is needed, confirm it can boot
-  the guest before treating the device as supported.
-- **M1 — Is execution correct?** Compare both modes against independently generated expected results.
-  The interpreter and JIT share enough code that agreement alone cannot establish correctness.
-- **M2 — Can the JIT keep compiling?** Require repeated eviction and recovery under real guest load.
-  Delayed finalization can leave the VM responsive while new blocks run only on the interpreter.
-- **M3 — Is the gain worth pursuing?** Set the decision rules before collecting results, including how
-  the UTM SE comparison affects a Go decision and when to stop M4 tuning.
-
-These are proposed changes to the milestone gates. See the review in
-[Verification](04-verification.md#review--2026-12-27) for suggested tests.
+- UTM's sharing options, for comparison: <https://docs.getutm.app/settings-qemu/sharing/>
+- NBD protocol: <https://github.com/NetworkBlockDevice/nbd/blob/master/doc/proto.md>

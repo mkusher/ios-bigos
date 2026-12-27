@@ -8,20 +8,15 @@
 | Toolchain image | `tests/docker/dockerfiles/emsdk-wasm-cross.docker` from that commit: emsdk 4.0.23, GLib 2.84.0, zlib 1.3.1, libffi 3.5.2, Pixman 0.44.2 |
 | Guest and terminal glue | `ktock/qemu-wasm-sample` at `90d2ff5d27f5e8d7fa5b0ae702b75acbfee36d2f`: Linux 6.1, BusyBox 1.36.1, xterm-pty 0.10.1 |
 
-```sh
-emconfigure /qemu/configure --cpu=wasm64 --enable-wasm64-32bit-address-limit \
-    --static --disable-tools --target-list=x86_64-softmmu
-emmake make -j"$(nproc)"
-```
-
 Requirements:
 
 - **E1** `engine/build.sh` goes from a clean checkout to artifacts in one command, in Docker.
-- **E2** Our changes live as patch files in `engine/patches/`, applied to the pinned commit. No vendored QEMU tree.
-- **E3** Output is `web/engine/`: `qemu-system-x86_64.{js,wasm}`, `kernel.img`, `rootfs.bin`, `firmware/`
-  and `manifest.json` with source pins, patch hashes, file sizes and SHA-256s. `web/controller.js` loads
-  the guest files listed in the manifest and imports the engine. Preserve these relative paths in M2.
-- **E4** Strip debug info and package only the firmware the guest needs, not all of `pc-bios`.
+- **E2** Our changes live as patch files in `engine/patches/`, applied to the pinned commit. No vendored QEMU tree. Changes to
+  Emscripten go into `engine/toolchain.sed` and are listed here too.
+- **E3** Output is `web/engine/`: `qemu-system-x86_64.{js,wasm}`, `kernel.img`, `rootfs.bin`, `firmware/` and `manifest.json`
+  with source pins, patch hashes, file sizes and SHA-256s. `web/controller.js` loads the files listed there.
+- **E4** Strip debug info and package only the firmware that is needed, not all of `pc-bios`. Booting from a disk or CD
+  needs nothing extra: the spike did it with the current three files, giving the network card an empty `romfile=`.
 - **E5** `web/licenses/` holds license texts and copyright notices for the bundle, taken from the sources that were
   built. `tools/licenses.txt` lists the required files. See [LICENSES.md](../../LICENSES.md).
 
@@ -39,71 +34,84 @@ As implemented in `tcg/wasm64.c`:
 5. At **12,000** live instances, the oldest half are dropped. New blocks stay interpreted until
    `FinalizationRegistry` reports the dropped ones as collected.
 
-Synchronous compilation runs in a worker. On iPadOS 27.2.1, the [M0 loopback probe](../../spikes/m0-ios/README.md)
-measured 26.8–30.0 µs per synthetic 340-byte module for synchronous compilation and instantiation.
-Keep 12,000 as the initial cap. M0 reached that count and separately observed collection of 3,000
-dropped instances. M2 must still exercise the backend's eviction policy under sustained guest load.
-
-Counters and instances belong to one thread, so each extra vCPU would compile its own copies. This is one reason
-the POC uses a single vCPU.
+Counters and instances belong to one thread, so each extra vCPU would compile its own copies. This is one reason for the single vCPU.
 
 ## Our patches
 
-- **P1 Run-time settings.** Replace the constants `INSTANTIATE_NUM` and `MAX_INSTANCES` with values read once at
-  start. Defaults stay 1,500 and 12,000. `jit: false` must guarantee that no TB module is ever created. The threshold is checked in the
-  dispatcher and in the interpreter's `goto_tb` and `goto_ptr`, all through `inc_counter()`, so disable it there.
-- **P2 Counters.** A struct in shared memory, updated by the vCPU thread and readable from the page without
-  stopping QEMU:
+| | What | State |
+|---|---|---|
+| P1 | Run-time JIT settings: on/off, threshold, instance limit from 2 to 12,000. Off guarantees that no module is created | Built |
+| P2 | Counters in shared memory, read by the page without stopping QEMU | Built |
+| P3 | If creating a module fails, count it, log the first one and stay on TCI for another threshold's worth of runs | Built; the failure path is untested |
+| P4 | Keep JS garbage small: 384 MiB heap instead of 2 GiB, and regular large untouched allocations that make a collection due. See [spike S1](../../spikes/s1-shared-memory-gc/README.md) | Built |
+| P4b | The same collection trick on the page's main thread, in `web/controller.js`. That thread carries all terminal and socket traffic | Built |
+| P4c | The same trick inside the interpreter loop. Each helper call there goes through JS and leaves garbage | Built, `0004` |
+| P5 | An evicted TB starts counting from zero. Otherwise blocks keep pushing each other out: 2.9 million modules in one benchmark | Built |
+| P6 | Working `getaddrinfo` | Built, in `engine/toolchain.sed` |
+| P7 | No coroutine pool | Built, in `engine/compile.sh` |
+| P8 | Heap size chosen at start | Only if the budget needs it |
 
-```c
-struct BigosJitStats {          /* all fields only increase, except live_instances */
-    uint64_t tb_exec_tci;       /* dispatcher entries that ran on TCI */
-    uint64_t tb_exec_wasm;      /* dispatcher entries that ran a wasm instance */
-    uint64_t modules_compiled;
-    uint64_t module_bytes;
-    uint64_t compile_ns;        /* synchronous compile + instantiate time */
-    uint64_t compile_failures;
-    uint64_t instances_evicted;
-    uint64_t instances_collected;
-    uint64_t live_instances;
-};
-```
+**P6.** Emscripten implements `getaddrinfo` in JavaScript. It refuses the flag `AI_ADDRCONFIG`, which QEMU always sets,
+and in 64-bit builds it writes the host name, a string, into the pointer field `ai_canonname`, which throws. The build
+patches both in the toolchain. Report them upstream.
 
-  `tb_exec_*` count dispatcher entries, not guest instructions. One interpreter entry can run many blocks, while a
-  compiled entry runs one block, possibly looping. Do not compute speed-up from them.
-- **P3 Compile failure.** If creating a module throws, log the first failure, count it, and run that TB on TCI. It is
-  retried after another threshold's worth of executions, since the cause may be a temporary memory shortage.
-- **P4 JS garbage.** WebKit counts the shared wasm memory into every worker's JS heap, so garbage collection starts far
-  too late. With upstream's 2 GiB heap, the content process passed 8 GB on macOS and was killed. P4 shrinks the heap to
-  384 MiB and has the vCPU and main-loop threads regularly allocate a large, untouched `ArrayBuffer`, which makes a
-  collection due at almost no cost. See [spike S1](../../spikes/s1-shared-memory-gc/README.md).
-- **P5 Eviction.** An evicted TB restarts its counter at zero. Upstream recompiles it on its next run, so once more TBs
-  have ever been hot than fit under the cap, they keep pushing each other out. On macOS that meant 2.9 million modules
-  and a process-start benchmark slowing from 10 s to 93 s. `tests/eviction-boot.spec.mjs` guards against it.
+**P7.** Configure with `--disable-coroutine-pool`. Each coroutine takes 2 MiB on wasm: 1 MiB of stack and 1 MiB for
+Asyncify. QEMU keeps finished ones in a pool per thread, up to 256 each. The likely reason they pile up is that disk
+requests start on one thread and finish on another, so the pool that fills is never the one that is used. The heap ran out after 68 reads,
+and after 219 with twice the heap. Without the pool, Alpine did 12,003 reads in the normal heap.
+
+**P8.** The heap size is fixed when linking: the binary declares 384 MiB as both minimum and maximum, so the page cannot
+ask for more. Larger guests need either several builds or a rewritten memory limit, as the spike does for 768 MiB.
+
+**Counters** (P2), all increasing except `live_instances`: `tb_exec_tci`, `tb_exec_wasm`, `modules_compiled`,
+`module_bytes`, `compile_ns`, `compile_failures`, `instances_evicted`, `instances_collected`, `live_instances`. `tb_exec_*` count
+dispatcher entries, not guest instructions. One interpreter entry can run many blocks, while a compiled entry runs one,
+possibly looping. Do not compute speed-up from them.
 
 ## Memory budget
 
-Starting estimates. Check the heap breakdown in M1 and measure the full WebContent process in M2:
+**Target: web process under 1,000 MiB† on the iPad**, for the bundled guest and for Alpine. The proof of concept aimed for 700 MiB
+and reached 934. Confirm the new figure by measuring where iPadOS ends the process. A WebKit engineer mentions
+about 1.5 GB for iPhones; the limit on iPads is unknown.
+
+Inside the fixed 384 MiB heap:
 
 | Use | Size |
 |---|---|
-| Guest RAM (`-m`) | 128 MiB |
-| TB cache (`-accel tcg,tb-size=`) | 64 MiB |
-| Packaged files, held in memory | ≤ 40 MiB |
-| QEMU heap, stacks, Asyncify stacks | ≤ 150 MiB |
-| WebKit's compiled code and instances | **unknown**, measure |
+| Guest RAM | 64-192 MiB |
+| TB cache | 64 MiB |
+| Bundled guest's files, held in memory | 12 MiB |
+| QEMU, stacks, Asyncify stacks | the rest |
 
-Target: whole content process under **700 MiB**. **Not met on macOS yet** (Playwright WebKit, 16 GB Mac, JIT on, with
-P4): about 900 MiB after the self-check, with peaks up to 1.4 GiB. The garbage collector's limits depend on the
-device's RAM, so measure again on devices.
+| Mac, 384 MiB heap, no coroutine pool | Live module limit | At the end | Peak | Login prompt |
+|---|---:|---:|---:|---:|
+| Bundled guest, 128 MiB, after a ping | 12,000 (1,672 used) | 882 MB | 1,117 MB | not recorded |
+| Alpine, 192 MiB | 12,000 | 2,220 MB | 2,348 MB | 230 s |
+| Alpine, 192 MiB | 3,000 | 988 MB | 1,069 MB | 302 s |
+| Alpine, 192 MiB, same settings again | 3,000 | 1,426 MB | 2,139 MB | 294 s |
 
-M0 allocated and wrote the entire 2 GiB upstream heap size on one iPad in a dedicated stress run.
-This is a lower bound on writable memory in that run. It does not set the VM budget.
-The [web build patch](../../engine/patches/0002-wasm-keep-js-heaps-small.patch) requests a fixed
-384 MiB heap. Verify the actual build against its manifest before integration. Guest RAM and the TB
-cache share this heap; measure remaining headroom at boot and under load before raising either limit.
+**The module limit does not explain the memory.** Alpine was booted three more times with each limit, sampled every 5 s:
+
+| Limit | Peak per run | At the end |
+|---:|---|---|
+| 3,000 | 2,389, 1,789, 1,437 MB | 2,340, 1,120, 1,227 MB |
+| 12,000 | 1,689, 2,116 MB; the third run hung | 989, 2,053 MB |
+
+The lower limit only makes booting slower: 279-293 s against 207-219 s.
+
+**Garbage on the page's main thread did.** With P4b, five Alpine boots at a limit of 12,000 peaked at 1,032-1,111 MB and ended at 843-987 MB, without
+booting slower.
+
+**With the JIT off, the interpreter left garbage too.** In 3 of 9 runs with P4b alone, the bundled guest ended above 1,400 MB; the jump came in the
+first two seconds. With P4c, 13 boots ended at 1,117-1,190 MB and peaked at 1,514-1,593 MB. Keep the check out of the loop's own function: placed inside it,
+it made booting 12% slower.
+
+**Where this leaves the Mac figures**, bundled guest after boot: about 740-900 MB with the JIT, peak 1,000-1,110 MB in the first seconds. The peak is the next
+thing to reduce, if the iPad needs it. Nothing after P4 has been measured on the iPad yet.
 
 ## Default command line
+
+The bundled guest, without devices:
 
 ```
 qemu-system-x86_64 -M pc -nographic -vga none -nic none -smp 1 -m 128M -accel tcg,tb-size=64
@@ -111,38 +119,23 @@ qemu-system-x86_64 -M pc -nographic -vga none -nic none -smp 1 -m 128M -accel tc
   -append "console=ttyS0 root=/dev/vda rw loglevel=7 panic=-1" -no-reboot
 ```
 
-## M4 candidates
+[Storage](06-storage.md), [network](07-network.md) and [transport](05-device-transport.md) add their arguments. A VM that boots from disk
+leaves out `-kernel`, `-append` and the built-in drive.
 
-Do these only where M3 data points to them:
+## Changes to the bundled guest
 
-| If M3 shows | Try |
+- Mount points and an init step for shared folders ([F6](08-file-sharing.md#requirements)), and DHCP on `eth0` if a card is present.
+- ACPI in the kernel, so that it can shut down cleanly ([L7](09-vm-library.md#managing-vms)).
+
+The kernel already has virtio-net, 9P over TCP and ext4 built in.
+
+## Tuning candidates
+
+| If measurements show | Try |
 |---|---|
-| High `tb_exec_wasm` rate, so time goes to dispatching | **Compile connected blocks into one module** with direct jumps. Likely the largest gain, and the hardest |
+| Time goes to dispatching (high `tb_exec_wasm` rate) | **Compile connected blocks into one module** with direct jumps. Likely the largest gain, and the hardest |
 | High `compile_ns` | Same: fewer modules for the same code |
-| Frequent evictions | Fewer, larger modules; evict by use instead of age |
-| Slow warm-up | Lower threshold; compile asynchronously while TCI continues |
+| Frequent evictions, as in Alpine's boot | Fewer, larger modules; evict by use instead of age |
+| Slow warm-up | Another threshold; compile asynchronously while TCI continues |
 | Slow memory access | Improve the inline TLB path |
-| Asyncify bloat | JSPI-based coroutines (iOS 27+) |
-
-## Review — 2026-12-27
-
-The pinned backend and patch-based build give M1 a reproducible starting point. Resolve these issues
-before relying on the counters or performance results:
-
-- **P1 — Separate capacity from the runtime limit.** The [pinned backend](https://github.com/patchew-project/qemu/blob/0c1260ac95d5e345e9b97ea261f212fb532bf638/tcg/wasm64.c#L695-L742)
-  uses `MAX_INSTANCES` to size a thread-local circular buffer. Keep its capacity fixed at 12,000 plus
-  the sentinel slot and apply the configured limit to admission. A limit of one evicts zero entries
-  because the backend rounds half the count down. Test the smallest and largest accepted limits.
-- **P2 — Detect stalled compilation.** Finalization callbacks have no delivery deadline. Count instances
-  awaiting collection, compilation attempts deferred by the cap and elapsed time at the cap. Define
-  `live_instances` as either callable instances or all instances charged to the budget. If callbacks
-  stall, continue on TCI, report degraded operation and resume compilation when capacity returns.
-- **P2 — Publish consistent snapshots.** Keep hot counters local to the vCPU and periodically publish a
-  snapshot with an atomic synchronization protocol. Document field offsets, alignment, units and reset
-  behavior. Test concurrent reads while counters cross the 32-bit boundary.
-- **P3 — Exercise failure recovery.** Force one module creation to fail. Verify the block continues on
-  TCI without repeated compilation attempts and other hot blocks still compile and execute.
-
-**Memory:** The listed allocations total up to 382 MiB, leaving 318 MiB of the 700 MiB target for WebKit,
-workers, temporary asset copies and compilation peaks. Verify which allocations share the fixed heap.
-Measure peak and steady-state physical footprint separately from the virtual reservation.
+| Asyncify bloat, or the six functions over 40 KB cost memory | JSPI-based coroutines (iPadOS 27 or later) |
