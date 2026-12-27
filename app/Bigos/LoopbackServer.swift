@@ -4,11 +4,6 @@ import Network
 /// Serves the bundled web directory on 127.0.0.1 with the headers that make the page cross-origin isolated.
 /// See "LoopbackServer" in docs/spec/02-host-app.md (H1-H6). All state is confined to `queue`.
 final class LoopbackServer: @unchecked Sendable {
-    enum ServerError: LocalizedError {
-        case notReady
-        var errorDescription: String? { "The local web server did not start." }
-    }
-
     private struct Asset { let url: URL; let mime: String }
 
     private static let maxRequestBytes = 16 * 1024
@@ -49,36 +44,18 @@ final class LoopbackServer: @unchecked Sendable {
         listener?.stateUpdateHandler = nil
         listener?.cancel()
         listener = nil
-
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
-        parameters.allowLocalEndpointReuse = true
-        let new: NWListener
-        do { new = try NWListener(using: parameters) } catch { return continuation.resume(throwing: error) }
-
-        var pending: CheckedContinuation<UInt16, Error>? = continuation
-        func finish(_ result: Result<UInt16, Error>) {
-            pending?.resume(with: result)
-            pending = nil
-        }
-        new.newConnectionHandler = { [weak self] in self?.accept($0) }
-        new.stateUpdateHandler = { [weak self, weak new] state in
-            switch state {
-            case .ready:
-                guard let self, let port = new?.port else { return finish(.failure(ServerError.notReady)) }
+        LoopbackListener.start(.tcp, port: port, queue: queue, accept: { [weak self] in self?.accept($0) }) { [weak self] result in
+            guard let self else { return continuation.resume(throwing: LoopbackListener.NotReady()) }
+            switch result {
+            case .success(let (listener, port)):
+                self.listener = listener
                 self.port = port
-                finish(.success(port.rawValue))
-            case .failed(let error), .waiting(let error):
-                new?.cancel()
-                finish(.failure(error))
-            case .cancelled:
-                finish(.failure(ServerError.notReady))
-            default:
-                break
+                continuation.resume(returning: port.rawValue)
+            case .failure(let error):
+                self.port = .any // The page's origin is lost either way, so the next start takes a new port.
+                continuation.resume(throwing: error)
             }
         }
-        listener = new
-        new.start(queue: queue)
     }
 
     // MARK: Requests

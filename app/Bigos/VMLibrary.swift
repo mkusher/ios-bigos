@@ -10,14 +10,16 @@ struct Machine: Codable, Identifiable, Equatable {
     var jit = true
     var backup = false
     var boot = ["kernel": "bundled"]
+    var media: LocalMedia?
 
     func copy() -> Machine {
         Machine(name: name.trimmingCharacters(in: .whitespacesAndNewlines) + " Copy",
-                memoryMiB: memoryMiB, jit: jit, backup: backup)
+                memoryMiB: memoryMiB, jit: jit, backup: backup, boot: boot, media: media)
     }
 
     func validate() throws {
-        guard schema == 1, boot == ["kernel": "bundled"] else {
+        guard schema == 1, boot == (media == nil ? ["kernel": "bundled"] : ["disk": LocalMedia.disk]),
+              (1...256).contains(media?.diskGiB ?? 1), media?.bootISO != true || media?.kind == .iso else {
             throw LibraryError("This VM requires a different version of Bigos Shell.")
         }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -96,7 +98,7 @@ final class VMLibrary {
         guard let json, let schema = json["schema"] as? Int else { throw LibraryError("Missing VM schema.") }
         guard schema == 1 else { throw LibraryError("Unsupported VM schema \(schema). Update Bigos Shell.") }
         // Refuse to silently erase device settings introduced by a different build.
-        let keys = ["schema", "id", "name", "created", "memoryMiB", "jit", "backup", "boot"]
+        let keys = ["schema", "id", "name", "created", "memoryMiB", "jit", "backup", "boot", "media"]
         guard Set(json.keys).isSubset(of: keys) else { throw LibraryError("Unsupported VM settings.") }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -108,32 +110,63 @@ final class VMLibrary {
         return machine
     }
 
-    @discardableResult
-    func save(_ draft: Machine) throws -> String {
-        var machine = draft
-        machine.name = machine.name.trimmingCharacters(in: .whitespacesAndNewlines)
+    func create(_ draft: Machine, from url: URL?, copying source: URL?) async throws -> String {
+        guard let media = draft.media else { return try save(draft) }
+        try validateForSave(draft)
+        let stage = root.appending(path: ".import-\(UUID())")
+        try files.createDirectory(at: stage, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: stage) }
+        let worker = Task.detached(priority: .userInitiated) {
+            if let source {
+                for name in [LocalMedia.disk] + (media.kind == .iso ? [LocalMedia.installer] : []) {
+                    try FileManager.default.copyItem(at: source.appending(path: name), to: stage.appending(path: name))
+                }
+            } else if let url {
+                try media.prepare(url, in: stage)
+            } else { throw LibraryError("Choose an image in Files.") }
+        }
+        try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+        try Task.checkCancellation()
+        return try save(draft, stage: stage)
+    }
+
+    private func validateForSave(_ machine: Machine) throws {
         try machine.validate()
+        let name = machine.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if items.contains(where: { $0.machine?.id != machine.id &&
-            $0.name.localizedCaseInsensitiveCompare(machine.name) == .orderedSame }) {
+            $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
             throw LibraryError("A VM already has that name. Choose another name.")
         }
-        var folder = root.appending(path: machine.id.uuidString + ".bigosvm", directoryHint: .isDirectory)
+    }
+
+    @discardableResult
+    func save(_ draft: Machine, stage: URL? = nil) throws -> String {
+        var machine = draft
+        machine.name = machine.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        try validateForSave(machine)
+        let folder = root.appending(path: machine.id.uuidString + ".bigosvm", directoryHint: .isDirectory)
         let existing = items.first { $0.id == folder.lastPathComponent }
         if let existing {
+            guard stage == nil, existing.machine?.media?.kind == machine.media?.kind else {
+                throw LibraryError("Cannot replace an existing disk.")
+            }
             guard try read(folder) == existing.machine else { throw LibraryError("The VM changed. Reload the library.") }
-        } else {
+        } else if stage == nil {
+            guard machine.media == nil else { throw LibraryError("Missing VM disk.") }
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
         }
         do {
+            var destination = stage ?? folder
             var attributes = URLResourceValues()
             attributes.isExcludedFromBackup = !machine.backup
-            try folder.setResourceValues(attributes)
+            try destination.setResourceValues(attributes)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(machine).write(to: folder.appending(path: "config.json"), options: .atomic)
+            try encoder.encode(machine).write(to: destination.appending(path: "config.json"), options: .atomic)
+            if let stage { try files.moveItem(at: stage, to: folder) }
         } catch {
-            if existing == nil { try? files.removeItem(at: folder) }
+            if existing == nil && stage == nil { try? files.removeItem(at: folder) }
             throw error
         }
         // Read back the canonical timestamp (ISO 8601 has second precision).

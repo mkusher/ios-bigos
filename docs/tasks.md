@@ -31,3 +31,4 @@ in [09-vm-library.md](spec/09-vm-library.md); it can rename itself.
 | T17 | ARM64: page, bridge, library | [10](spec/10-arm64-guests.md#files-and-page) | `web/controller.js`, `app/Bigos/{Bridge,VMLibrary,ContentView}.swift`, `tests/` | T6, T16 | — | open |
 | T18 | ARM64: UEFI and downloaded images | [10](spec/10-arm64-guests.md#step-3-uefi-and-downloaded-images) | `engine/`, `catalog/` | T10, T17 | — | open |
 | T19 | Find the disk read error that hung 1 of 6 Alpine boots. Blocks writable disks | [S2 results](../spikes/s2-socket-devices/README.md#problems-found) | `spikes/s2-socket-devices/`, `engine/` | T5 | `specs` | done: a reply over 3 s late causes it. Source of the stall unknown, see D-T9 and SV11 |
+| T20 | New VM from local ISO, raw or QCOW2, persistent boot disks | 09 | `app/Bigos/{ContentView,VMLibrary,VMController,LocalMedia*}.swift`, `tests/{library,local-media}.*` | T3, T19 | `library` | done: T7 should extend the existing LocalMediaDisk service |

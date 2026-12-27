@@ -55,13 +55,13 @@ enum SmokeTest {
         let from = try await length(vm)
         vm.send(command + "\r")
         let end = try await wait(vm, for: "\n" + prompt, from: from, seconds: seconds).end
-        let text = try await evaluate(vm, "return window.bigos.output.slice(a, b)", ["a": from, "b": end]) as? String ?? ""
+        let text = try await evaluate(vm, "return window.bigos.readOutput(a, b)", ["a": from, "b": end]) as? String ?? ""
         return text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n")
             .dropFirst().dropLast().joined(separator: "\n")
     }
 
     private static func length(_ vm: VMController) async throws -> Int {
-        try await evaluate(vm, "return window.bigos.output.length", [:]) as? Int ?? 0
+        try await evaluate(vm, "return window.bigos.outputEnd", [:]) as? Int ?? 0
     }
 
     /// Waits for text in the serial output. `time` is the page's clock in ms, polled every 20 ms.
@@ -72,8 +72,8 @@ enum SmokeTest {
             if vm.state == .running, let found = try await evaluate(vm, """
                 const stop = performance.now() + 1000;
                 for (;;) {
-                  const i = window.bigos.output.indexOf(text, from);
-                  if (i >= 0) return [i + text.length, performance.now()];
+                  const end = window.bigos.findOutput(text, from);
+                  if (end >= 0) return [end, performance.now()];
                   if (performance.now() > stop) return null;
                   await new Promise((r) => setTimeout(r, 20));
                 }

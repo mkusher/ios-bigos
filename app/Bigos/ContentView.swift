@@ -1,11 +1,13 @@
 import SwiftUI
 import WebKit
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     let vm: VMController
     let library: VMLibrary
     @State private var selection: String?
     @State private var editor: Machine?
+    @State private var duplicateSource: URL?
     @State private var pending: Action?
     @State private var error: String?
     @State private var columns = NavigationSplitViewVisibility.all
@@ -67,7 +69,7 @@ struct ContentView: View {
                     ContentUnavailableView {
                         Label("Virtual Machines", systemImage: "terminal")
                     } description: {
-                        Text("Select a VM or create one with the bundled Linux image.")
+                        Text("Create a VM with bundled Linux, an installer ISO or a disk image from Files.")
                     } actions: {
                         Button("New VM") { editor = library.newMachine() }.buttonStyle(.borderedProminent)
                     }
@@ -91,24 +93,28 @@ struct ContentView: View {
                 if sizeClass == .regular { selection = vm.sessionID ?? library.items.first?.id }
             } catch { self.error = error.localizedDescription }
         }
-        .sheet(item: $editor) { draft in
+        .sheet(item: $editor, onDismiss: { duplicateSource = nil }) { draft in
             MachineEditor(draft: draft, existing: library.items.contains { $0.machine?.id == draft.id },
-                          running: vm.state.isActive && session?.machine?.id == draft.id) { machine in
-                selection = try library.save(machine)
+                          running: vm.state.isActive && session?.machine?.id == draft.id,
+                          copying: duplicateSource != nil) { machine, url in
+                if library.items.contains(where: { $0.machine?.id == machine.id }) {
+                    selection = try library.save(machine)
+                } else {
+                    selection = try await library.create(machine, from: url, copying: duplicateSource)
+                }
             }
         }
         .alert(item: $pending) { action in
             let message: String
             let button: String
             switch action {
-            case .delete(let item):
-                let file = item.folder.appending(path: "config.json")
-                let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize
-                let size = bytes.map { " (\($0.formatted()) bytes)" } ?? ""
-                message = "This permanently removes the VM folder and its configuration\(size)."
+            case .delete:
+                message = "This permanently deletes the configuration and all disks stored in this VM."
                 button = "Delete"
             case .stop, .replace:
-                message = "All changes inside \(session?.name ?? "the guest") will be lost. VM settings are saved."
+                message = session?.machine?.media == nil
+                    ? "All changes inside \(session?.name ?? "the guest") will be lost. VM settings are saved."
+                    : "Force stopping can corrupt the virtual disk. Shut down inside the guest first."
                 if case .stop = action { button = "Force Stop" } else { button = "Stop & Start" }
             }
             return Alert(title: Text(action.title), message: Text(message),
@@ -139,7 +145,10 @@ struct ContentView: View {
         if let machine = item.machine {
             Button(active(item) ? "Rename" : "Edit", systemImage: "pencil") { editor = machine }
             if !active(item) {
-                Button("Duplicate", systemImage: "plus.square.on.square") { editor = library.newMachine(copying: machine) }
+                Button("Duplicate", systemImage: "plus.square.on.square") {
+                    duplicateSource = item.folder
+                    editor = library.newMachine(copying: machine)
+                }
             }
         } else {
             ShareLink(item: item.folder)
@@ -174,7 +183,13 @@ struct ContentView: View {
             showStats = false
             selection = item.id
             columns = .detailOnly
-            vm.start(VMConfig(memoryMiB: machine.memoryMiB, jit: machine.jit), sessionID: item.id)
+            var config = VMConfig(memoryMiB: machine.memoryMiB, jit: machine.jit)
+            if let media = machine.media {
+                let alpine = VMConfig.BootStep(expect: "boot:", send: "virt console=ttyS0,115200\r")
+                config.boot = .order(media.bootISO ? [.cdrom, .disk] : [.disk],
+                                     script: media.bootISO && media.alpineConsole ? [alpine] : [])
+            }
+            vm.start(config, sessionID: item.id, mediaFolder: machine.media == nil ? nil : item.folder)
         } catch { self.error = error.localizedDescription }
     }
 
@@ -196,7 +211,8 @@ struct ContentView: View {
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 GroupBox {
                     VStack(spacing: 14) {
-                        LabeledContent("Guest", value: "Linux · x86_64")
+                        LabeledContent("Boot", value: machine.media.map { $0.bootISO ? "Installer ISO" : "Virtual disk" } ?? "Bundled Linux")
+                        if let media = machine.media { LabeledContent("Source", value: media.name) }
                         LabeledContent("Memory", value: "\(machine.memoryMiB) MiB")
                         LabeledContent("JIT compiler", value: machine.jit ? "On" : "Off")
                     }.padding(.top, 8)
@@ -207,7 +223,10 @@ struct ContentView: View {
                         Button("Edit") { editor = machine }
                     }
                 }
-                Text("Settings are saved. Files inside Linux are discarded when the VM stops.")
+                Text(machine.media.map { $0.bootISO
+                    ? "Install to /dev/vda, then shut down and turn off Boot from ISO in Edit."
+                    : "Changes are saved to this VM’s private disk. Shut down inside the guest before stopping." }
+                    ?? "Settings are saved. Files inside Linux are discarded when the VM stops.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .frame(maxWidth: 420).padding(28).frame(maxWidth: .infinity)
@@ -249,23 +268,75 @@ private struct MachineEditor: View {
     @State var draft: Machine
     let existing: Bool
     let running: Bool
-    let save: (Machine) throws -> Void
+    let copying: Bool
+    let save: (Machine, URL?) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var failure: String?
+    @State private var choosing = false
+    @State private var source: URL?
+    @State private var busy = false
+    @State private var importing: Task<Void, Never>?
+
+    private func choose(_ url: URL) {
+        busy = true
+        failure = nil
+        Task {
+            defer { busy = false }
+            do {
+                let media = try await Task.detached { try LocalMedia.inspect(url) }.value
+                if draft.name.hasPrefix("Bigos Linux") || draft.name == source?.deletingPathExtension().lastPathComponent {
+                    draft.name = url.deletingPathExtension().lastPathComponent
+                }
+                draft.media = media
+                draft.boot = ["disk": LocalMedia.disk]
+                draft.memoryMiB = 192
+                source = url
+            } catch { failure = error.localizedDescription }
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 TextField("VM name", text: $draft.name)
                 if !running {
-                    Section("Bundled Linux · x86_64") {
+                    Section {
+                        if let media = draft.media {
+                            LabeledContent(media.kind.rawValue, value: media.name)
+                            if media.kind == .iso {
+                                if !existing && !copying {
+                                    Stepper("Install disk: \(media.diskGiB) GiB", value: Binding(
+                                        get: { draft.media?.diskGiB ?? 4 }, set: { draft.media?.diskGiB = $0 }), in: 1...256)
+                                } else {
+                                    Toggle("Boot from ISO", isOn: Binding(get: { draft.media?.bootISO == true },
+                                                                         set: { draft.media?.bootISO = $0 }))
+                                }
+                                if media.bootISO {
+                                    Toggle("Alpine virt serial console", isOn: Binding(get: { draft.media?.alpineConsole == true },
+                                                                                      set: { draft.media?.alpineConsole = $0 }))
+                                }
+                            }
+                        } else { Label("Bundled Linux", systemImage: "terminal") }
+                        if !existing && !copying {
+                            Button(draft.media == nil ? "Choose ISO or Disk Image…" : "Change Image…") { choosing = true }
+                            if draft.media != nil {
+                                Button("Use Bundled Linux") {
+                                    source = nil; draft.media = nil; draft.boot = ["kernel": "bundled"]
+                                }
+                            }
+                        }
+                    } header: { Text("Boot source") } footer: {
+                        Text("Use an x86_64 BIOS image with a serial console (ttyS0). ISO installers get a blank disk. QCOW2 and raw disks boot directly.")
+                    }
+                    Section("Hardware") {
                         Stepper("Memory: \(draft.memoryMiB) MiB", value: $draft.memoryMiB, in: 64...192, step: 16)
                         Toggle("Compile guest code (JIT)", isOn: $draft.jit)
                     }
                     Section {
                         Toggle("Include in device backups", isOn: $draft.backup)
                     } footer: {
-                        Text("Only the VM configuration is saved. Linux starts with a fresh filesystem each time.")
+                        Text(draft.media == nil ? "Linux starts with a fresh filesystem each time."
+                             : "This VM keeps its own disk. The original file stays unchanged.")
                     }
                 }
                 if let failure { Text(failure).foregroundStyle(.red) }
@@ -276,10 +347,29 @@ private struct MachineEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(existing ? "Save" : "Create") {
-                        do { try save(draft); dismiss() } catch { failure = error.localizedDescription }
+                        busy = true
+                        importing = Task {
+                            defer { busy = false; importing = nil }
+                            do { try await save(draft, source); dismiss() }
+                            catch is CancellationError { failure = nil }
+                            catch { failure = error.localizedDescription }
+                        }
                     }.disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+        }
+        .disabled(busy)
+        .interactiveDismissDisabled(busy)
+        .overlay {
+            if busy {
+                VStack {
+                    ProgressView("Preparing VM…")
+                    if let importing { Button("Cancel Import") { importing.cancel() } }
+                }.padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.data]) { result in
+            do { choose(try result.get()) } catch { failure = error.localizedDescription }
         }
     }
 }

@@ -1,6 +1,7 @@
 import Observation
 import UIKit
 import WebKit
+import os
 
 /// Owns the VM's web view and lifecycle. See "VMController" in docs/spec/02-host-app.md (H7-H13).
 @MainActor @Observable
@@ -33,10 +34,15 @@ final class VMController: NSObject {
     @ObservationIgnored private var requestedStart = false
     @ObservationIgnored private var deadline: Task<Void, Never>?
     @ObservationIgnored private var launch: Task<Void, Never>?
+    @ObservationIgnored private var devices: DeviceServer?
+    /// The last session's devices finishing their work. The next session waits for it, as it may open the same files.
+    @ObservationIgnored private var closing: Task<Void, Never>?
+
+    private static let log = Logger(subsystem: "bigos", category: "vm")
 
     private(set) var sessionID: String?
 
-    func start(_ config: VMConfig, sessionID: String? = nil) {
+    func start(_ config: VMConfig, sessionID: String? = nil, mediaFolder: URL? = nil) {
         guard !state.isActive else { return }
         discardWebView()
         self.sessionID = sessionID
@@ -45,14 +51,18 @@ final class VMController: NSObject {
         requestedStart = false
         state = .loading(progress: 0)
         failUnlessAdvanced(after: 60, "The VM files did not load in time.")
-        launch = Task {
+        launch = Task { [closing] in
+            await closing?.value
+            guard !Task.isCancelled else { return }
             do {
                 let port = try await server.start()
+                guard !Task.isCancelled else { return }
+                try await startDevices(origin: "http://127.0.0.1:\(port)", folder: mediaFolder)
                 guard !Task.isCancelled else { return }
                 openPage(port: port)
             } catch {
                 guard !Task.isCancelled else { return }
-                fail("The local web server could not start: \(error.localizedDescription)")
+                fail("Could not start the VM: \(error.localizedDescription)")
             }
         }
     }
@@ -72,10 +82,42 @@ final class VMController: NSObject {
     func didBecomeActive() {
         guard let current = webView, state.isActive else { return }
         Task {
-            do { try await server.recover() } catch {
+            do {
+                try await server.recover()
+                try await devices?.recover()
+            } catch {
                 guard webView === current else { return }
                 fail("The connection to the VM was lost while the app was in the background.")
             }
+        }
+    }
+
+    // MARK: Devices
+
+    private func startDevices(origin: String, folder: URL?) async throws {
+        let control = ControlService { status in Self.log.info("QEMU is \(status, privacy: .public)") }
+        var disks: [LocalMediaDisk] = []
+        if let folder, case .order(let order, _) = config.boot {
+            disks.append(try LocalMediaDisk(folder: folder, iso: false))
+            if order.contains(.cdrom) { disks.append(try LocalMediaDisk(folder: folder, iso: true)) }
+        }
+        let devices = DeviceServer(origin: origin, services: [control] + disks)
+        self.devices = devices // Before waiting, so that a Stop in the meantime closes it.
+        let ports = try await devices.start()
+        guard self.devices === devices else { return }
+        config.token = devices.token
+        config.controlPort = ports[control.name]
+        config.disks = disks.map {
+            VMConfig.Disk(id: $0.name, port: ports[$0.name]!, readOnly: $0.readOnly, kind: $0.readOnly ? .cdrom : .disk)
+        }
+    }
+
+    private func closeDevices() {
+        guard let devices else { return }
+        self.devices = nil
+        closing = Task { [closing] in
+            await closing?.value
+            await devices.stop()
         }
     }
 
@@ -108,6 +150,7 @@ final class VMController: NSObject {
         }
         webView = nil
         origin = nil
+        closeDevices() // After the web view, so that nothing new arrives (D-T8).
     }
 
     private func fail(_ reason: String) {
@@ -145,9 +188,12 @@ final class VMController: NSObject {
             state = .running
         case .stopped(let code):
             deadline?.cancel()
+            closeDevices()
             state = .stopped(code: code)
         case .stats(let new):
             stats = new
+        case .slowDisk(let id, let ms, let answered):
+            Self.log.error("Disk \(id, privacy: .public): \(answered ? "answered after" : "no answer for", privacy: .public) \(ms) ms")
         case .error(let code, let detail):
             fail(code == "out_of_memory" ? "Not enough memory for this VM." : "\(detail) (\(code))")
         }

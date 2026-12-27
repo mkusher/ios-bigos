@@ -1,9 +1,9 @@
-// swiftc app/Bigos/VMLibrary.swift tests/library.swift -o <temporary executable>
+// npm run test:library
 import Foundation
 
 @main
 struct LibraryTests {
-    @MainActor static func main() throws {
+    @MainActor static func main() async throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? files.removeItem(at: root) }
@@ -45,6 +45,65 @@ struct LibraryTests {
         for item in reopened.items { try reopened.delete(item) }
         try reopened.load()
         precondition(reopened.items.isEmpty)
+        let url = root.appending(path: "source.img")
+        let raw = Data(repeating: 42, count: 1024)
+        try raw.write(to: url)
+        var local = Machine(name: "Local", boot: ["disk": LocalMedia.disk], media: try LocalMedia.inspect(url))
+        let id = try await reopened.create(local, from: url, copying: nil)
+        let folder = root.appending(path: id)
+        let disk = folder.appending(path: LocalMedia.disk)
+        try Data(repeating: 7, count: 1024).write(to: disk)
+        let clone = try await reopened.create(local.copy(), from: nil, copying: folder)
+        let cloneDisk = root.appending(path: clone).appending(path: LocalMedia.disk)
+        try reopened.load()
+        let input = try Data(contentsOf: url), copied = try Data(contentsOf: cloneDisk)
+        precondition(input == raw && copied.first == 7 && reopened.items.count == 2)
+        try raw.write(to: cloneDisk)
+        let unchanged = try Data(contentsOf: disk)
+        precondition(unchanged == copied)
+
+        var iso = Data(count: 40960)
+        iso.replaceSubrange(32769..<32774, with: "CD001".utf8)
+        try iso.write(to: url)
+        local.name = "Installer"
+        local.id = UUID()
+        local.media = try LocalMedia.inspect(url)
+        precondition(local.media?.bootISO == true)
+        let installer = try await reopened.create(local, from: url, copying: nil)
+        let blank = root.appending(path: installer).appending(path: LocalMedia.disk)
+        let size = try blank.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        precondition(size == 4 << 30)
+        local.media?.bootISO = false
+        try reopened.save(local)
+        try reopened.load()
+        precondition(reopened.items.first { $0.id == installer }?.machine?.media?.bootISO == false)
+
+        var qcow = Data(count: 2048)
+        func put(_ at: Int, _ value: UInt32) {
+            var n = value.bigEndian
+            withUnsafeBytes(of: &n) { qcow.replaceSubrange(at..<at+4, with: $0) }
+        }
+        put(0, 0x514649fb); put(4, 3); put(20, 9); put(28, 1024)
+        put(36, 1); put(44, 512); put(516, 1024); put(1028, 1536)
+        qcow[1536] = 123
+        try qcow.write(to: url)
+        local.id = UUID()
+        local.name = "Converted"
+        local.media = try LocalMedia.inspect(url)
+        let converted = try await reopened.create(local, from: url, copying: nil)
+        let bytes = try Data(contentsOf: root.appending(path: converted).appending(path: LocalMedia.disk))
+        precondition(bytes.count == 1024 && bytes[0] == 123 && bytes[512] == 0)
+        put(1028, 4096)
+        try qcow.write(to: url)
+        do {
+            _ = try await reopened.create(local.copy(), from: url, copying: nil)
+            fatalError("Read outside QCOW2")
+        } catch is LibraryError {}
+        put(12, 1)
+        try qcow.write(to: url)
+        do { _ = try LocalMedia.inspect(url); fatalError("Accepted backing file") } catch is LibraryError {}
+        try reopened.load()
+        precondition(reopened.items.count == 4)
         print("VM library tests passed")
     }
 }

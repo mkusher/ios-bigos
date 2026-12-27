@@ -23,9 +23,18 @@ boots. Like the stew, it gets better once warmed up: code that runs often is com
 
 ## Status
 
-The VM library and runner support the bundled Linux guest. Select **Bigos Linux** and tap
-**Start**, or use **New VM** to save another RAM and JIT configuration. The sidebar lets you browse other
-VMs while one runs. Each start uses a fresh copy of the bundled guest; stopping discards guest files.
+Select **Bigos Linux** and tap **Start** for the bundled guest. Its filesystem resets on every start.
+For a persistent VM, choose **New VM → Choose ISO or Disk Image…** in Files. Use an x86_64 BIOS
+image with a serial console on `ttyS0`. Graphical and UEFI-only guests are unsupported.
+
+- **ISO installer:** choose the size of the blank disk. Install to `/dev/vda`, shut down inside the guest,
+  then turn off **Edit → Boot from ISO** and start again. **Alpine virt serial console** types the
+  Alpine virt boot arguments automatically.
+- **Raw or QCOW2 disk:** Bigos makes a private writable disk, leaving the selected file untouched.
+  Raw images need a `.raw`, `.img` or `.bin` extension. Use standalone QCOW2 v2/v3 images without
+  encryption, backing files, Zstandard compression or extended L2 entries.
+
+Disk support is experimental. Keep a separate copy of important data. Force Stop can corrupt an active filesystem.
 
 It boots to a shell on an iPad Air 13-inch (M3) with iPadOS 27.2.1. First measurements there:
 
@@ -46,7 +55,7 @@ These are preliminary, and the interpreter column is a single run. See
 - Stability is unproven. One JIT launch on the iPad ended before printing any test output, for an unknown reason; the
   next three passed. There has been no long run under load yet.
 - It has not been tested on an iPhone yet.
-- The guest is a minimal Linux 6.1 with BusyBox, one CPU, 64–192 MiB of RAM (128 by default) and a serial terminal. There is no networking,
+- The bundled guest is a minimal Linux 6.1 with BusyBox. VMs have one CPU, 64–192 MiB of RAM and a serial terminal. There is no networking,
   graphics or saved state.
 
 ## Architecture
@@ -117,6 +126,8 @@ Run `npx playwright install webkit` once first.
 | `npm run test:bootstrap` | The page, its bridge and error handling, using a fake engine | |
 | `npm run test:qemu` | Engine and license files, then boots Linux in WebKit with the JIT on and off | Engine |
 | `npm test` | Both of the above | Engine |
+| `npm run test:native` | The app's device servers on the Mac against allowed and hostile clients | Swift on macOS |
+| `npm run test:devices` | The engine in WebKit connected to the app's device servers | Engine, Swift on macOS |
 | `npm run test:library` | VM settings, duplication, deletion and recovery from damaged configurations | Swift on macOS |
 | `npm run bench` | JIT and interpreter timings on the Mac, written to `results/` | Engine |
 | `npm run test:app` | Installs the app on a device, boots Linux, checks results and measures speed. Options after `--`: `DEVICE_ID`, `--jit-off`, `--quick` | Engine, signing, unlocked device in Developer Mode |
