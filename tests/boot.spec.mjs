@@ -1,29 +1,89 @@
 import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
 import { VM } from './vm.mjs';
 
-const selfcheck = {};
+const digest = (data, algorithm = 'sha256') => createHash(algorithm).update(data).digest('hex');
 
-for (const enabled of [true, false]) {
-  test(`boots Linux and passes the self-check, JIT ${enabled ? 'on' : 'off'}`, async ({ page }) => {
-    const vm = new VM(page);
-    const bootMs = await vm.boot({ jit: { enabled } });
-    expect(await vm.run('uname -srm')).toBe('Linux 6.1.0 x86_64');
-    selfcheck[enabled] = await vm.run('selfcheck', 600_000);
-    expect(selfcheck[enabled]).toContain('CHECK done');
+test.beforeAll(() => {
+  expect(readdirSync('web'), 'Build the web engine with npm run engine').toContain('engine');
+  expect(readdirSync('web/engine'), 'Run npm run engine to finish the build').toContain('manifest.json');
+});
 
-    const stats = await vm.stats();
-    console.log(`JIT ${enabled ? 'on' : 'off'}: prompt after ${(bootMs / 1000).toFixed(1)} s`, stats);
-    const memory = vm.memory();
-    console.log('content process MiB', memory);
-    expect(memory.now).toBeLessThan(1300);    // catches leaks
-    expect(memory.peak).toBeLessThan(1700);   // short spike while WebKit compiles QEMU
-    if (enabled) expect(stats.modulesCompiled).toBeGreaterThan(0);
-    else expect(stats.modulesCompiled).toBe(0);
-    expect(stats.compileFailures).toBe(0);
-  });
+test('engine bundle matches build inputs and manifest', async ({ request }) => {
+  const manifest = JSON.parse(readFileSync('web/engine/manifest.json', 'utf8'));
+  const pins = readFileSync('engine/pins.env', 'utf8').split('\n').filter(l => l && !l.startsWith('#'));
+  expect(manifest.pins).toEqual(Object.fromEntries(pins.map(l => l.split(/=(.*)/, 2))));
+  const patches = readdirSync('engine/patches').filter(n => n.endsWith('.patch'));
+  expect(manifest.patches).toEqual(Object.fromEntries(patches.map(n =>
+    [n, digest(readFileSync(`engine/patches/${n}`))])));
+  expect(Object.keys(manifest.files)).toEqual(expect.arrayContaining([
+    'kernel.img', 'rootfs.bin', 'qemu-system-x86_64.js', 'qemu-system-x86_64.wasm',
+    expect.stringMatching(/^firmware\/.+/),
+  ]));
+  for (const [name, entry] of Object.entries(manifest.files)) {
+    const bytes = readFileSync(`web/engine/${name}`);
+    expect(bytes.length, name).toBeGreaterThan(0);
+    expect(entry, name).toEqual({ bytes: bytes.length, sha256: digest(bytes) });
+  }
+  const wasm = await request.head('/engine/qemu-system-x86_64.wasm');
+  expect(wasm.status()).toBe(200);
+  expect(wasm.headers()['content-type']).toBe('application/wasm');
+});
+
+// Independent references for the data and signed 64-bit recurrence in guest/bin/selfcheck.
+function verifyChecks(output) {
+  const input = Array.from({ length: 60000 }, (_, i) => `${i + 1}\n`).join('');
+  let h = 1n;
+  for (let i = 0n; i < 5000n; i++) {
+    h = BigInt.asIntN(64, (h * 6364136223846793005n + i) ^ (h >> 7n));
+  }
+  const checks = output.split('\n').map(line => line.trim());
+  expect(checks).toEqual([
+    `CHECK sha256 ${digest(input)}`, `CHECK sha512 ${digest(input, 'sha512')}`,
+    `CHECK md5 ${digest(input, 'md5')}`, expect.stringMatching(/^CHECK gzip [a-f0-9]{32}$/),
+    `CHECK gunzip ${digest(input, 'md5')}`, expect.stringMatching(/^CHECK sort [a-f0-9]{32}$/),
+    expect.stringMatching(/^CHECK float -?\d+\.\d{12}$/), `CHECK int64 ${h}`, 'CHECK done',
+  ]);
 }
 
-test('JIT and interpreter compute the same results', () => {
-  test.skip(!selfcheck.true || !selfcheck.false, 'needs both boots');
-  expect(selfcheck.true).toBe(selfcheck.false);
+// Keep both runs in one test so retries and filtering cannot silently skip the comparison.
+test('Linux boots and produces correct, identical results with JIT on and off', async ({ browser }) => {
+  test.setTimeout(30 * 60_000);
+  const outputs = [];
+  for (const enabled of [true, false]) {
+    await test.step(`JIT ${enabled ? 'on' : 'off'}`, async () => {
+      const page = await browser.newPage();
+      try {
+        const vm = new VM(page);
+        const bootMs = await vm.boot({ jit: { enabled } });
+        await expect(page.locator('#brand')).toHaveCount(0);
+        expect(await vm.run('uname -srm')).toBe('Linux 6.1.0 x86_64');
+        const output = await vm.run('selfcheck', 600_000);
+        const stats = await vm.stats();
+        console.log({ enabled, bootMs, stats });
+        verifyChecks(output);
+        outputs.push(output);
+        expect(stats.compileFailures).toBe(0);
+        expect(stats.tbExecTci).toBeGreaterThan(0);
+        expect(stats.liveInstances).toBeLessThanOrEqual(12000);
+        if (enabled) {
+          expect(stats.modulesCompiled).toBeGreaterThan(0);
+          expect(stats.tbExecWasm).toBeGreaterThan(0);
+          expect(stats.moduleBytes).toBeGreaterThan(0);
+        } else {
+          expect(stats).toMatchObject({ modulesCompiled: 0, tbExecWasm: 0, moduleBytes: 0, liveInstances: 0 });
+        }
+        if (process.platform === 'darwin') {
+          const memory = vm.memory();
+          console.log('content process MiB', memory);
+          expect(memory.now).toBeLessThan(1300);
+          expect(memory.peak).toBeLessThan(1700);
+        }
+      } finally {
+        await page.close();
+      }
+    });
+  }
+  expect(outputs[0]).toBe(outputs[1]);
 });

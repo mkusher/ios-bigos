@@ -1,0 +1,106 @@
+#if DEBUG
+import UIKit
+import WebKit
+
+/// Drives a VM without anyone touching the device, and prints one JSON object per line. Used by tests/app.mjs:
+///   --smoke [--jit-off] [--quick]
+@MainActor
+enum SmokeTest {
+    private static let prompt = "bigos# "
+    private struct Failure: LocalizedError { let errorDescription: String? }
+
+    static func runIfRequested(_ vm: VMController) async {
+        let arguments = CommandLine.arguments
+        guard arguments.contains("--smoke") else { return }
+        let jit = !arguments.contains("--jit-off")
+        do {
+            let clock = ContinuousClock()
+            let began = clock.now
+            vm.start(VMConfig(jit: jit))
+            _ = try await wait(vm, for: prompt, from: 0, seconds: 180)
+            report("boot", ["jit": jit, "seconds": seconds(clock.now - began), "system": UIDevice.current.systemVersion])
+
+            report("uname", ["output": try await run(vm, "uname -srm")])
+            report("selfcheck", ["output": try await run(vm, "selfcheck", seconds: 900)])
+            if !arguments.contains("--quick") {
+                for (name, mib) in [("sha256", 16), ("gzip", 2), ("fork", 1)] {
+                    var times: [Double] = []
+                    for _ in 0..<(jit ? 4 : 1) { times.append(try await bench(vm, name, mib)) }
+                    report("bench", ["name": name, "seconds": times])
+                }
+            }
+            if let stats = vm.stats, let data = try? JSONEncoder().encode(stats),
+               let object = try? JSONSerialization.jsonObject(with: data) {
+                report("stats", ["stats": object])
+            }
+            vm.stop()
+            report("done", [:])
+            exit(0)
+        } catch {
+            report("failed", ["reason": error.localizedDescription, "state": "\(vm.state)"])
+            exit(1)
+        }
+    }
+
+    private static func bench(_ vm: VMController, _ name: String, _ mib: Int) async throws -> Double {
+        let from = try await length(vm)
+        vm.send("bench \(name) \(mib)\r")
+        let start = try await wait(vm, for: "BENCH-START \(name)", from: from, seconds: 900)
+        let end = try await wait(vm, for: "BENCH-END \(name)", from: start.end, seconds: 900)
+        _ = try await wait(vm, for: prompt, from: end.end, seconds: 60)
+        return (end.time - start.time) / 1000
+    }
+
+    private static func run(_ vm: VMController, _ command: String, seconds: Double = 60) async throws -> String {
+        let from = try await length(vm)
+        vm.send(command + "\r")
+        let end = try await wait(vm, for: "\n" + prompt, from: from, seconds: seconds).end
+        let text = try await evaluate(vm, "return window.bigos.output.slice(a, b)", ["a": from, "b": end]) as? String ?? ""
+        return text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n")
+            .dropFirst().dropLast().joined(separator: "\n")
+    }
+
+    private static func length(_ vm: VMController) async throws -> Int {
+        try await evaluate(vm, "return window.bigos.output.length", [:]) as? Int ?? 0
+    }
+
+    /// Waits for text in the serial output. `time` is the page's clock in ms, polled every 20 ms.
+    private static func wait(_ vm: VMController, for text: String, from: Int, seconds: Double) async throws -> (end: Int, time: Double) {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < deadline {
+            guard vm.state.isActive else { throw Failure(errorDescription: "VM ended while waiting for \(text)") }
+            if vm.state == .running, let found = try await evaluate(vm, """
+                const stop = performance.now() + 1000;
+                for (;;) {
+                  const i = window.bigos.output.indexOf(text, from);
+                  if (i >= 0) return [i + text.length, performance.now()];
+                  if (performance.now() > stop) return null;
+                  await new Promise((r) => setTimeout(r, 20));
+                }
+                """, ["text": text, "from": from]) as? [Double] {
+                return (Int(found[0]), found[1])
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let tail = try? await evaluate(vm, "return window.bigos.output.slice(-600)", [:]) as? String
+        throw Failure(errorDescription: "Timed out waiting for \(text). Serial output ends with: \(tail ?? "")")
+    }
+
+    private static func evaluate(_ vm: VMController, _ body: String, _ arguments: [String: Any]) async throws -> Any? {
+        guard let webView = vm.webView else { throw Failure(errorDescription: "The VM is gone") }
+        return try await webView.callAsyncJavaScript(body, arguments: arguments, contentWorld: .page)
+    }
+
+    private static func seconds(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    }
+
+    private static func report(_ kind: String, _ values: [String: Any]) {
+        let object = values.merging(["kind": kind]) { $1 }
+        if let data = try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys) {
+            print("SMOKE " + String(decoding: data, as: UTF8.self))
+            fflush(stdout)
+        }
+    }
+}
+#endif

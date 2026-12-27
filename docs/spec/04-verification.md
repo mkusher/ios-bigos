@@ -47,17 +47,52 @@ Safari separately; the Playwright run alone does not cover them.
 - [ ] Verify `web/engine/manifest.json` against the current patches and generated files. Save it with
   boot logs, self-check output and JIT counters for both modes. Confirm zero compilation failures.
 
+### macOS baseline, 2026-12-27
+
+Playwright WebKit 27.2, Apple M4, 16 GB, patches 0001-0003. `npm run bench`, median of 3 after one discarded run.
+Compare device results with this; it does not count towards the M3 decision.
+
+| Workload | Interpreter | JIT | Speed-up |
+|---|---:|---:|---:|
+| Boot to shell prompt | 18.5 s | 8.4 s | 2.2× |
+| `sha256sum`, 16 MiB | 23.5 s | 1.07 s | 21.9× |
+| `gzip` + `gunzip`, 2 MiB | 76.7 s | 4.53 s | 16.9× |
+| Start 500 processes | 53.9 s | 10.8 s | 5.0× |
+
+After the self-check, the content process used 967 MiB with the JIT (peak 1,088) and 1,202 MiB without (peak 1,489).
+Both modes gave identical, correct self-check results, and no module failed to compile.
+
 **No-go:** results differ between modes and the cause cannot be found.
 
 ## M2: guest boots in the app
 
-Start the [native host](02-host-app.md) only after M1 passes. Package the verified bundle unchanged.
+The [native host](02-host-app.md) was started before the M1 checklist was finished, at the user's request.
+Package the verified bundle unchanged.
 
 - [ ] Repeat M0 on iPhone and close the first-launch permission check on both device types
 - [ ] Shell prompt on an iPhone and an iPad; typing works
 - [ ] Runs 10 minutes under load without the process being killed
 - [ ] Peak content-process memory under 700 MiB (Xcode memory report or Instruments)
 - [ ] Each H10 failure shows its message; killing the content process shows the H11 message
+
+### First iPad run, 2026-12-27
+
+iPad Air 13-inch (M3), iPadOS 27.2.1, Debug build, on USB power, `npm run test:app`. Preliminary: it does not follow
+the M3 method below. JIT boot is the median of 4 runs; other JIT figures are medians of 6 samples from 2 runs, each
+after one discarded sample. The interpreter ran once, with nothing discarded.
+
+| Workload | Interpreter | JIT | Speed-up |
+|---|---:|---:|---:|
+| Boot to shell prompt | 27.5 s | 11.7 s | 2.4× |
+| `sha256sum`, 16 MiB | 43.9 s | 1.18 s | 37× |
+| `gzip` + `gunzip`, 2 MiB | 115 s | 4.81 s | 24× |
+| Start 500 processes | 74.2 s | 15.4 s | 4.8× |
+
+- Guest hashes were correct in both modes, with no compile failures. Each full JIT run evicted and collected 12,000 modules.
+- Content process with the JIT during boot and self-check: mostly 650-800 MiB, 934 MiB peak in 1-second samples.
+  Not measured during the benchmarks or with the JIT off. This misses the 700 MiB target.
+- One JIT launch ended before printing any test output. The cause is unknown; the next three runs passed.
+- Input went through the bridge. The on-screen keyboard, key row, Stop and background recovery are untested.
 
 ## M3: is the JIT worth it?
 

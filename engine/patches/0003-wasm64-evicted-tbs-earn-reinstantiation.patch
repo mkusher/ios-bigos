@@ -1,0 +1,23 @@
+tcg/wasm64: do not re-instantiate evicted TBs immediately
+
+Spec: docs/spec/01-engine.md, patch P5.
+
+diff -urN a/tcg/wasm64.c b/tcg/wasm64.c
+--- a/tcg/wasm64.c	2026-12-27 12:40:51.362328958 +0000
++++ b/tcg/wasm64.c	2026-12-27 12:40:51.366473167 +0000
+@@ -811,10 +811,12 @@
+     }
+     if (elm->tb_ptr != tb_ptr) {
+         /*
+-         * This TB was instantiated before, but has been removed. Set counter to
+-         * the max value so that this will be instantiated.
++         * This TB was instantiated before, but has been removed. Make it earn
++         * a new instance. Instantiating it right away lets TBs that now run
++         * rarely push out hot ones, and once more TBs have ever been hot than
++         * there are instances, all time goes into compiling.
+          */
+-        set_counter_local(tb_ptr, jit_threshold);
++        set_counter_local(tb_ptr, 0);
+         set_info_local(tb_ptr, NULL);
+         return NULL;
+     }

@@ -75,6 +75,9 @@ struct BigosJitStats {          /* all fields only increase, except live_instanc
   too late. With upstream's 2 GiB heap, the content process passed 8 GB on macOS and was killed. P4 shrinks the heap to
   384 MiB and has the vCPU and main-loop threads regularly allocate a large, untouched `ArrayBuffer`, which makes a
   collection due at almost no cost. See [spike S1](../../spikes/s1-shared-memory-gc/README.md).
+- **P5 Eviction.** An evicted TB restarts its counter at zero. Upstream recompiles it on its next run, so once more TBs
+  have ever been hot than fit under the cap, they keep pushing each other out. On macOS that meant 2.9 million modules
+  and a process-start benchmark slowing from 10 s to 93 s. `tests/eviction-boot.spec.mjs` guards against it.
 
 ## Memory budget
 

@@ -1,6 +1,6 @@
 # ios-bigos POC: overview
 
-Status (2026-12-27): **M0 passed on iPad. M1 web QEMU verification is next. Native app work is deferred until M1 passes.**
+Status (2026-12-27): **M0 passed on iPad. The app in `app/` now boots the M1 engine on the same iPad. The M1 and M2 checklists are still open.**
 
 The [physical iPad probe](../../spikes/m0-ios/README.md) demonstrated the WebKit features required
 for this approach. It ran synthetic wasm modules. Guest correctness, stability and JIT speedup remain open.
@@ -68,7 +68,7 @@ Each one ends with a go/no-go check, defined in [04-verification.md](04-verifica
 | S0 ✅ | [Host probe on macOS WebKit](../../spikes/s0-webkit-host/README.md) | Isolation, threads, instance limits |
 | M0 ✅ iPad | [Physical iPad Air M3 results](04-verification.md#m0-host-probe-on-a-device) | Worker sharing, compilation, collection and resume on one device |
 | M1 — in progress | QEMU wasm build; boots in Node, then desktop Safari | Toolchain, backend correctness on WebKit |
-| M2 — deferred | Build the iOS app around the verified M1 bundle and boot to a shell | Integration on iPhone and iPad |
+| M2 — in progress | Build the iOS app around the verified M1 bundle and boot to a shell | Integration on iPhone and iPad |
 | M3 | JIT vs interpreter measurements on a device | **The POC question** |
 | M4 | JIT tuning, only if M3 shows it is worthwhile | Performance headroom |
 

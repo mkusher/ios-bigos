@@ -1,11 +1,17 @@
 #!/bin/sh
-# bench NAME: prints BENCH-START/BENCH-END; the host page does the timing.
+# bench NAME [MIB]: prints BENCH-START/BENCH-END; the host page does the timing.
+# Input is created before BENCH-START. It repeats a 256 KiB block, which is far larger than gzip's 32 KiB window, so
+# the repetition does not make it easier to compress.
 cd /tmp || exit 1
-[ -f b.bin ] || { seq 1 2500000 | head -c 16777216 > b.bin; }
+mib=${2:-16}
+if [ ! -f "b$mib" ]; then
+  seq 1 50000 | head -c 262144 > block
+  i=0; while [ $i -lt $((mib * 4)) ]; do cat block; i=$((i+1)); done > "b$mib"
+fi
 echo "BENCH-START $1"
 case "$1" in
-  sha256) sha256sum b.bin ;;
-  gzip) gzip -c b.bin > b.gz && gunzip -c b.gz | md5sum; rm -f b.gz ;;
+  sha256) sha256sum "b$mib" ;;
+  gzip) gzip -c "b$mib" > b.gz && gunzip -c b.gz | md5sum; rm -f b.gz ;;
   fork) i=0; while [ $i -lt 500 ]; do /bin/true; i=$((i+1)); done ;;
   *) echo "unknown: $1" ;;
 esac

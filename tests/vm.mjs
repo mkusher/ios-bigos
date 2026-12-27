@@ -47,9 +47,9 @@ export class VM {
   }
 
   /** Runs a guest benchmark and returns seconds, measured outside the guest. */
-  async bench(name, timeout = 600_000) {
+  async bench(name, mib = 16, timeout = 900_000) {
     const from = await this.page.evaluate(() => window.bigos.output.length);
-    await this.page.evaluate((c) => window.bigos.sendText(c), `bench ${name}\r`);
+    await this.page.evaluate((c) => window.bigos.sendText(c), `bench ${name} ${mib}\r`);
     const [a, t0] = await this.waitFor(`BENCH-START ${name}`, from, timeout);
     const [b, t1] = await this.waitFor(`BENCH-END ${name}`, a, timeout);
     await this.waitFor(PROMPT, b, timeout);

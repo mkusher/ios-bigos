@@ -1,13 +1,16 @@
 // JIT vs interpreter, per docs/spec/04-verification.md (M3 workloads). Writes results/<engine>-<date>.json.
-//   npm run bench            RUNS=5 for the full protocol
+//   npm run bench            RUNS=5 BENCH_MIB=16 for the full protocol
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { cpus, release } from 'node:os';
 import { test } from '@playwright/test';
 import { VM } from './vm.mjs';
 
 const RUNS = Number(process.env.RUNS ?? 3);
-const WORKLOADS = ['sha256', 'gzip', 'fork'];
-const results = { host: cpus()[0].model, darwin: release(), runs: RUNS, seconds: { jit: {}, tci: {} }, stats: {} };
+// Input sizes in MiB. gzip is small because the interpreter needs about 40 s per MiB.
+const override = Number(process.env.BENCH_MIB) || null;
+const INPUT_MIB = { sha256: override ?? 16, gzip: override ?? 2, fork: 1 };
+const WORKLOADS = Object.keys(INPUT_MIB);
+const results = { host: cpus()[0].model, darwin: release(), runs: RUNS, inputMiB: INPUT_MIB, seconds: { jit: {}, tci: {} }, stats: {} };
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
 test.describe.configure({ timeout: 90 * 60_000 });
@@ -23,9 +26,9 @@ for (const mode of ['tci', 'jit']) {
       if (i === RUNS) {
         results.browser = `${browser.browserType().name()} ${browser.version()}`;
         for (const w of WORKLOADS) {
-          await vm.bench(w);                      // discarded warm-up run
+          await vm.bench(w, INPUT_MIB[w]);                      // discarded warm-up run
           const runs = [];
-          for (let r = 0; r < RUNS; r++) runs.push(await vm.bench(w));
+          for (let r = 0; r < RUNS; r++) runs.push(await vm.bench(w, INPUT_MIB[w]));
           results.seconds[mode][w] = runs;
           console.log(mode, w, runs.map((s) => s.toFixed(2)).join(' '));
         }

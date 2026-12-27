@@ -1,14 +1,18 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const port = process.env.BIGOS_TEST_PORT ?? '8088';
+const baseURL = `http://127.0.0.1:${port}`;
+
 export default defineConfig({
   testDir: 'tests',
   timeout: 15 * 60_000,
-  workers: 1,             // timings and the self-check comparison need a quiet, shared process
+  workers: 1,             // Avoid overlapping VM memory and timing measurements.
   reporter: 'list',
-  use: { baseURL: 'http://127.0.0.1:8087' },
+  use: { baseURL },
   projects: [
+    { name: 'bootstrap', testMatch: /bootstrap\.spec/, timeout: 20_000, use: devices['Desktop Safari'] },
     { name: 'webkit', testMatch: /boot\.spec/, use: devices['Desktop Safari'] },
     { name: 'bench', testMatch: /bench\.spec/, use: devices['Desktop Safari'] },
   ],
-  webServer: { command: 'node tests/server.mjs', url: 'http://127.0.0.1:8087/', reuseExistingServer: true },
+  webServer: { command: 'node tests/server.mjs', env: { PORT: port }, url: baseURL, reuseExistingServer: false },
 });

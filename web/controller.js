@@ -20,6 +20,9 @@ function fail(code, error) {
   post({ type: 'error', code, detail });
 }
 
+// The native app shows its own status and counters.
+statusEl.hidden = Boolean(globalThis.webkit?.messageHandlers?.vm);
+
 const term = new Terminal({ fontSize: 13, scrollback: 5000 });
 const fit = new FitAddon.FitAddon();
 term.loadAddon(fit);

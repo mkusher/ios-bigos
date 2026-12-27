@@ -5,10 +5,15 @@
   "scripts": {
     "engine": "engine/build.sh",
     "serve": "node tests/server.mjs",
-    "test": "playwright test --project=webkit",
+    "test": "playwright test --project=bootstrap --project=webkit",
+    "test:bootstrap": "playwright test --project=bootstrap",
+    "test:qemu": "playwright test --project=webkit",
+    "test:ios": "sh tests/ios.sh",
+    "test:probe": "node tests/probe.mjs",
     "vendor": "mkdir -p web/vendor && cp node_modules/@xterm/xterm/lib/xterm.js node_modules/@xterm/xterm/css/xterm.css node_modules/@xterm/addon-fit/lib/addon-fit.js web/vendor/ && cp node_modules/xterm-pty/index.js web/vendor/xterm-pty.js",
     "prepare": "npm run vendor",
-    "bench": "playwright test --project=bench"
+    "bench": "playwright test --project=bench",
+    "test:app": "node tests/app.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1"
