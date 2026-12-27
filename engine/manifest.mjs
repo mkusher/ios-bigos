@@ -11,7 +11,7 @@ const out = 'web/engine';
 const manifest = {
   pins: Object.fromEntries(readFileSync('engine/pins.env', 'utf8').split('\n')
     .filter((l) => l && !l.startsWith('#')).map((l) => l.split(/=(.*)/).slice(0, 2))),
-  patches: Object.fromEntries(list('engine/patches').map((p) => [p.split('/').pop(), sha256(p)])),
+  patches: Object.fromEntries(list('engine/patches').filter((p) => p.endsWith('.patch')).map((p) => [p.split('/').pop(), sha256(p)])),
   files: Object.fromEntries(list(out, ['manifest.json', '.DS_Store']).map((p) => {
     const data = readFileSync(p);
     return [p.slice(out.length + 1), { bytes: data.length, sha256: sha256(p) }];

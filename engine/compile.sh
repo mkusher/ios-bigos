@@ -37,3 +37,40 @@ emmake make -j"$(nproc)" $target.js
 mkdir -p /out/firmware
 cp $target.js $target.wasm /out/
 for f in $firmware; do cp "$src/pc-bios/$f" /out/firmware/; done
+
+# License texts and copyright notices of everything linked into the engine or shipped as firmware.
+lic=/out-licenses em=/emsdk/upstream/emscripten
+notices() { perl /engine/guest/notices.pl "$1"; }
+compiled() { ninja -C "$1" -t deps | sed -n 's/^    //p' | sort -u; }   # sources and headers, relative to $1
+
+grep -aq "$SEABIOS_TAG-" /out/firmware/bios-256k.bin || { echo "SEABIOS_TAG does not match bios-256k.bin" >&2; exit 1; }
+[ -d /work/seabios-$SEABIOS_TAG ] || {
+  git clone -q --depth 1 -b "$SEABIOS_TAG" -c advice.detachedHead=false https://github.com/coreboot/seabios /work/seabios.tmp
+  mv /work/seabios.tmp /work/seabios-$SEABIOS_TAG
+}
+
+mkdir -p $lic/{qemu,libfdt,glib,pcre2,libffi,zlib,pixman,seabios,emscripten,musl,llvm}
+cp $src/{LICENSE,COPYING,COPYING.LIB} $lic/qemu/
+cp $src/subprojects/dtc/{README.license,BSD-2-Clause,GPL} $lic/libfdt/
+cp -RL /src/glib/{COPYING,LICENSES} $lic/glib/
+cp /src/glib/subprojects/pcre2-*/LICENCE $lic/pcre2/
+cp /src/libffi/LICENSE $lic/libffi/
+cp /src/zlib/LICENSE $lic/zlib/
+cp /src/pixman/COPYING $lic/pixman/
+cp /work/seabios-$SEABIOS_TAG/COPYING{,.LESSER} $lic/seabios/
+cp $em/LICENSE $lic/emscripten/
+cp $em/system/lib/libc/musl/COPYRIGHT $lic/musl/
+cp $em/system/lib/compiler-rt/LICENSE.TXT $lic/llvm/
+
+cd $build
+{ compiled . | grep -v /subprojects/dtc/; ls $src/pc-bios/optionrom/{linuxboot_dma.c,kvmvapic.S,*.h}; } | notices $src > $lic/qemu/NOTICES.txt
+compiled . | notices $src/subprojects/dtc > $lic/libfdt/NOTICES.txt
+cd /src/glib/_build
+compiled . | grep -v subprojects/pcre2 | notices /src/glib > $lic/glib/NOTICES.txt
+compiled . | grep subprojects/pcre2 | notices /src/glib/subprojects > $lic/pcre2/NOTICES.txt
+cd /src/pixman/_build
+compiled . | notices /src/pixman > $lic/pixman/NOTICES.txt
+# These have no usable build record, so take all sources that could have been compiled.
+find /src/libffi/{src/*.c,src/wasm,include} -type f | notices /src/libffi > $lic/libffi/NOTICES.txt
+find /src/zlib -maxdepth 1 -name '*.[ch]' | notices /src/zlib > $lic/zlib/NOTICES.txt
+find /work/seabios-$SEABIOS_TAG/src -type f | notices /work/seabios-$SEABIOS_TAG > $lic/seabios/NOTICES.txt

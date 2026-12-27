@@ -29,6 +29,25 @@ COPY bin /rootfs/usr/local/bin
 RUN chmod 755 /rootfs/etc/init.d/rcS /rootfs/usr/local/bin/*
 RUN mke2fs -q -t ext2 -d /rootfs /rootfs.bin 8M
 
+# Notices from the files that were compiled, as recorded by the kernel's and BusyBox's build system.
+FROM kernel AS kernel-notices
+COPY notices.pl /
+RUN find . -name '.*.cmd' -exec cat {} + | tr -s ' \t\\' '\n' | sort -u | perl /notices.pl . > /NOTICES.txt
+
+FROM rootfs AS busybox-notices
+COPY notices.pl /
+RUN find . -name '.*.cmd' -exec cat {} + | tr -s ' \t\\' '\n' | sort -u | perl /notices.pl . > /NOTICES.txt
+
+# License texts, including the C and GCC libraries linked statically into BusyBox.
+FROM base AS licenses
+COPY --from=kernel-notices /work/linux/COPYING /NOTICES.txt /licenses/linux/
+COPY --from=kernel-notices /work/linux/LICENSES /licenses/linux/LICENSES/
+COPY --from=busybox-notices /work/LICENSE /NOTICES.txt /licenses/busybox/
+RUN mkdir -p /licenses/glibc /licenses/gcc \
+ && cp -L /usr/share/doc/libc6-dev-amd64-cross/copyright /usr/share/common-licenses/LGPL-2.1 /licenses/glibc/ \
+ && cp -L /usr/share/doc/libgcc-11-dev-amd64-cross/copyright /usr/share/common-licenses/GPL-3 /licenses/gcc/
+
 FROM scratch
+COPY --from=licenses /licenses /licenses
 COPY --from=kernel /work/linux/arch/x86/boot/bzImage /kernel.img
 COPY --from=rootfs /rootfs.bin /rootfs.bin

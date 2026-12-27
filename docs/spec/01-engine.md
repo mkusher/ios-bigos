@@ -6,7 +6,7 @@
 |---|---|
 | QEMU | tag `patchew/cover.1769407033.git.ktokunaga.mail@gmail.com` in `github.com/patchew-project/qemu`, commit `0c1260ac95d5e345e9b97ea261f212fb532bf638` (10.2.50 + 33 patches) |
 | Toolchain image | `tests/docker/dockerfiles/emsdk-wasm-cross.docker` from that commit: emsdk 4.0.23, GLib 2.84.0, zlib 1.3.1, libffi 3.5.2, Pixman 0.44.2 |
-| Guest and terminal glue | `ktock/qemu-wasm-sample` at `90d2ff5d27f5e8d7fa5b0ae702b75acbfee36d2f`: Linux 6.1, busybox 1.36.1, xterm-pty 0.10.1 |
+| Guest and terminal glue | `ktock/qemu-wasm-sample` at `90d2ff5d27f5e8d7fa5b0ae702b75acbfee36d2f`: Linux 6.1, BusyBox 1.36.1, xterm-pty 0.10.1 |
 
 ```sh
 emconfigure /qemu/configure --cpu=wasm64 --enable-wasm64-32bit-address-limit \
@@ -22,6 +22,8 @@ Requirements:
   and `manifest.json` with source pins, patch hashes, file sizes and SHA-256s. `web/controller.js` loads
   the guest files listed in the manifest and imports the engine. Preserve these relative paths in M2.
 - **E4** Strip debug info and package only the firmware the guest needs, not all of `pc-bios`.
+- **E5** `web/licenses/` holds license texts and copyright notices for the bundle, taken from the sources that were
+  built. `tools/licenses.txt` lists the required files. See [LICENSES.md](../../LICENSES.md).
 
 ## How the JIT works
 

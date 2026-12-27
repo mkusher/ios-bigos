@@ -104,7 +104,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "for f in engine/manifest.json engine/qemu-system-x86_64.wasm vendor/xterm.js; do\n  if [ ! -f \"$SRCROOT/../web/$f\" ]; then\n    echo \"error: web/$f is missing. Run 'npm ci && npm run engine' first.\"\n    exit 1\n  fi\ndone\n";
+			shellScript = "for f in engine/manifest.json engine/qemu-system-x86_64.wasm vendor/xterm.js; do\n  if [ ! -f \"$SRCROOT/../web/$f\" ]; then\n    echo \"error: web/$f is missing. Run 'npm ci && npm run engine' first.\"\n    exit 1\n  fi\ndone\nwhile read -r f; do\n  if [ ! -s \"$SRCROOT/../web/licenses/$f\" ]; then\n    echo \"error: web/licenses/$f is missing. Run 'npm ci && npm run engine' first.\"\n    exit 1\n  fi\ndone < \"$SRCROOT/../tools/licenses.txt\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

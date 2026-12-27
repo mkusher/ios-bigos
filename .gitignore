@@ -1,6 +1,7 @@
 node_modules/
 engine/.cache/
 web/engine/
+web/licenses/
 web/vendor/
 test-results/
 playwright-report/

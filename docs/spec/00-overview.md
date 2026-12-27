@@ -20,7 +20,7 @@ worth building a product on?**
 
 | In | Out |
 |---|---|
-| One bundled x86_64 Linux guest (kernel + busybox) | User-supplied images, ISO install, Windows |
+| One bundled x86_64 Linux guest (kernel + BusyBox) | User-supplied images, ISO install, Windows |
 | Serial terminal | Graphics, audio, USB |
 | 1 vCPU | SMP |
 | JIT on/off switch and live counters | Snapshots, persistent disks |
@@ -94,8 +94,10 @@ Not POC work, but these can stop a release:
 
 - **App Review.** Guideline 4.7 allows "PC emulator apps" to offer games for download. Whether run-time code
   generation inside WebKit is acceptable under 2.5.2 is untested. Apple rejected UTM SE, which has no JIT, before approving it.
-- **Licensing.** QEMU is GPLv2. Shipping it means providing source, and GPL compatibility with App Store terms is
-  disputed. Get legal advice.
+- **Licensing.** QEMU is GPLv2, and GPL compatibility with App Store terms is disputed. Get legal advice. The build
+  bundles license texts and notices, but does not yet package the complete corresponding source for the GPL and LGPL components, or
+  what is needed to relink the LGPL libraries. The app also has no screen that shows the licenses. Components are listed
+  in [LICENSES.md](../../LICENSES.md).
 
 ## Sources
 
