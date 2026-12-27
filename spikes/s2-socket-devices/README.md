@@ -44,6 +44,14 @@ Playwright WebKit with other QEMU arguments. Options are listed at the top of th
 
    So the original hang was most likely a stalled reply. **What stalled it is not known.** The Mac was also in use by other sessions.
 
+6. **A throttled host can break the boot.** In six boots alternating between T6 and the version before it, the third of each failed. Both took 8 s
+   to the boot prompt instead of 1.3 s. T6's kernel panicked with `IO-APIC + timer doesn't work!`; the older version printed nothing within the
+   7 minute limit, which may have been too short at that speed. Slow emulation failing the kernel's timer check is the likely reason for the
+   panic, not shown yet (T22 in [tasks](../../docs/tasks.md)).
+
+   macOS was found running all test processes at background priority shortly afterwards (`ps -o pri` shows 4), about five times slower
+   than normal. A game was open; whether it was the trigger is not known. Check the priority before comparing timings.
+
 ## Memory
 
 | Mac, 384 MiB heap, no coroutine pool | Live module limit | At the end | Peak | Login prompt |

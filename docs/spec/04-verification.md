@@ -14,8 +14,8 @@ here, are in [poc-results.md](../poc-results.md).
 | `npm run test:bootstrap` | Page, bridge and errors, with a fake engine | Exists |
 | `npm run test:qemu` | Real engine in WebKit: boot, self-check in both modes, eviction, licenses | Exists |
 | `npm run test:library` | VM settings and damaged configurations | Being added with the library |
-| `npm run test:native` | NBD, 9P, qcow2, frames and token checks on the Mac, with address and undefined-behaviour sanitizers | Planned |
-| `npm run test:devices` | Real engine against the real Swift servers on the Mac | Planned |
+| `npm run test:native` | Device servers against hostile clients on the Mac: token, origin, limits, suspension, with the thread sanitizer. Later NBD, 9P, qcow2 and frames, with address and undefined-behaviour sanitizers | Exists; extend per service |
+| `npm run test:devices` | Real engine against the real Swift servers on the Mac | Exists for `control`; extend per service |
 | `npm run test:images` | Each catalogue image boots to a login prompt | Planned |
 | `npm run test:app` | Everything together on an iPad | Exists; extend per phase |
 

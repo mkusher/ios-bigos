@@ -9,6 +9,8 @@
     "test:bootstrap": "playwright test --project=bootstrap",
     "test:library": "sh tests/library.sh",
     "test:qemu": "playwright test --project=webkit",
+    "test:native": "node --test tests/native.mjs",
+    "test:devices": "playwright test --project=devices",
     "test:ios": "sh tests/ios.sh",
     "test:probe": "node tests/probe.mjs",
     "vendor": "tools/vendor.sh",

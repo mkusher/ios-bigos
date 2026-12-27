@@ -12,6 +12,7 @@ export default defineConfig({
   projects: [
     { name: 'bootstrap', testMatch: /bootstrap\.spec/, timeout: 20_000, use: devices['Desktop Safari'] },
     { name: 'webkit', testMatch: /(boot|licenses)\.spec/, use: devices['Desktop Safari'] },
+    { name: 'devices', testMatch: /devices\.spec/, use: devices['Desktop Safari'] },
     { name: 'bench', testMatch: /bench\.spec/, use: devices['Desktop Safari'] },
   ],
   webServer: { command: 'node tests/server.mjs', env: { PORT: port }, url: baseURL, reuseExistingServer: false },

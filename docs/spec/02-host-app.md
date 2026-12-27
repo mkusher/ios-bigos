@@ -79,9 +79,6 @@ idle ──start──▶ loading ──booting event──▶ booting ──fir
 
 | Gap | Requirement |
 |---|---|
-| The page never sends `out_of_memory`, so that message cannot appear | H10 |
-| After a failed rebind, the server keeps asking for the old port until the app restarts | H6 |
-| The page keeps all serial output in one growing string. Keep the last 1 MiB | [B7](03-bridge.md#rules) |
 | iPhone is still an allowed device in the Xcode project | D7 in the [overview](00-overview.md#decisions) |
 
 ## Terminal

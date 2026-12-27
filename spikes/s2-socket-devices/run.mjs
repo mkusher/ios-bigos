@@ -113,44 +113,15 @@ const servers = [[DISK, serveDisk], [NET, serveNet]].map(([port, serve]) => {
   return server;
 });
 
-// --- Page: the real controller with other QEMU arguments and, unless --no-wake, a poll that wakes QEMU.
+// --- Page: the real controller, with devices in its start configuration.
 let controller = readFileSync('web/controller.js', 'utf8');
 const replace = (from, to) => { assert.ok(controller.includes(from), `controller.js changed: ${from}`); controller = controller.replace(from, to); };
-replace("'-nic', 'none',", `'-netdev', 'stream,id=n0,server=off,addr.type=inet,addr.host=127.0.0.1,addr.port=${NET}',
-    '-device', 'virtio-net-pci,netdev=n0,romfile=',`);
-if (mode === 'disk') {
-  replace("'-kernel', '/kernel.img',", '');
-  replace("'if=virtio,format=raw,file=/rootfs.bin'", `'media=cdrom,readonly=on,format=raw,file=nbd://127.0.0.1:${DISK}/iso'`);
-  replace("'-append', 'console=ttyS0 root=/dev/vda rw loglevel=7 panic=-1',", "'-boot', 'd',");
-}
-if (!flag('no-wake')) {
-  replace("m.FS.mkdir('/firmware');", `m.FS.mkdir('/firmware');
-        const create = m.FS.createStream;
-        m.FS.createStream = (...a) => {
-          const s = create(...a), poll = s.node?.sock && s.stream_ops.poll;
-          if (poll && !poll.wakes) {
-            s.stream_ops.poll = (stream, timeout, notify) => {
-              const mask = poll(stream);
-              if (notify) {
-                const set = stream.node.waiting ??= new Set();
-                notify.registerCleanupFunc?.(() => set.delete(notify));
-                set.add(notify);
-              }
-              return mask;
-            };
-            s.stream_ops.poll.wakes = true;
-          }
-          return s;
-        };`);
-  replace('engine = module;', `engine = module;
-        const wake = (fd) => {
-          const set = module.FS.getStream(fd)?.node.waiting;
-          if (set) for (const notify of [...set]) { set.delete(notify); notify(1 | 4); }
-        };
-        for (const e of ['open', 'message', 'close']) module.websocket.on(e, wake);
-        module.websocket.on('error', ([fd]) => wake(fd));`);
-}
-replace('pty: slave,', 'pty: slave, websocket: {},');
+const devices = {
+  token: '0'.repeat(64), // The servers above accept anyone.
+  network: { port: NET, mac: '52:54:00:12:34:56' },
+  ...(mode === 'disk' && { disks: [{ id: 'iso', port: DISK, readOnly: true, kind: 'cdrom' }], boot: { order: ['cdrom'], script: [] } }),
+};
+if (flag('no-wake')) replace('if (c.token) wake = wakeSocketPolls(m);', 'wake = () => {};');
 if (flag('debug')) {
   replace("engine = module;", `engine = module;
         for (const n of ['WebSocket']) { const W = globalThis[n]; globalThis[n] = class extends W { constructor(u, p) { console.log('ws', u, p); super(u, p);
@@ -187,7 +158,7 @@ try {
   await page.goto(`http://127.0.0.1:${WEB}/`);
   const began = Date.now();
   const jit = { maxInstances: Number(flag('instances=')?.split('=')[1] ?? 12000), threshold: Number(flag('threshold=')?.split('=')[1] ?? 1500) };
-  await page.evaluate((c) => window.bigos.start(c), { memoryMiB: memory, jit });
+  await page.evaluate((c) => window.bigos.start(c), { memoryMiB: memory, jit, ...devices });
   // Same trick as engine patch P4, on the page's own thread, which carries all socket traffic.
   if (flag('nudge-page')) await page.evaluate(() => { setInterval(() => { new ArrayBuffer(768 * 2 ** 20); }, 100); });
   const output = () => page.evaluate(() => window.bigos.output).catch(() => '(page gone)');

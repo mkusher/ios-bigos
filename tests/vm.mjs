@@ -27,8 +27,8 @@ export class VM {
       const h = await this.page.waitForFunction(([t, f]) => {
         if (!window.bigosStarted) throw new Error('the page was reloaded, so its content process died');
         if (window.vmError) throw new Error(JSON.stringify(window.vmError));
-        const i = window.bigos.output.indexOf(t, f);
-        return i < 0 ? false : [i + t.length, performance.now()];
+        const end = window.bigos.findOutput(t, f);
+        return end < 0 ? false : [end, performance.now()];
       }, [text, from], { timeout, polling: 20 });
       return await h.jsonValue();
     } catch (e) {
@@ -39,16 +39,16 @@ export class VM {
 
   /** Runs a shell command and returns its output. */
   async run(command, timeout = 120_000) {
-    const from = await this.page.evaluate(() => window.bigos.output.length);
+    const from = await this.page.evaluate(() => window.bigos.outputEnd);
     await this.page.evaluate((c) => window.bigos.sendText(c), `${command}\r`);
     const [end] = await this.waitFor(`\n${PROMPT}`, from, timeout);
-    const text = await this.page.evaluate(([a, b]) => window.bigos.output.slice(a, b), [from, end]);
+    const text = await this.page.evaluate(([a, b]) => window.bigos.readOutput(a, b), [from, end]);
     return text.replace(/\r/g, '').split('\n').slice(1, -1).join('\n');
   }
 
   /** Runs a guest benchmark and returns seconds, measured outside the guest. */
   async bench(name, mib = 16, timeout = 900_000) {
-    const from = await this.page.evaluate(() => window.bigos.output.length);
+    const from = await this.page.evaluate(() => window.bigos.outputEnd);
     await this.page.evaluate((c) => window.bigos.sendText(c), `bench ${name} ${mib}\r`);
     const [a, t0] = await this.waitFor(`BENCH-START ${name}`, from, timeout);
     const [b, t1] = await this.waitFor(`BENCH-END ${name}`, a, timeout);
