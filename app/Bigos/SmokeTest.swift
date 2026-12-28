@@ -23,12 +23,14 @@ enum SmokeTest {
             let clock = ContinuousClock()
             let began = clock.now
             let memory = arguments.first { $0.hasPrefix("--memory=") }.flatMap { Int($0.dropFirst(9)) } ?? 128
-            vm.start(VMConfig(memoryMiB: memory, jit: jit))
+            let forward = NetworkSettings.Forward(hostPort: 18480, guestPort: 80)
+            vm.start(VMConfig(memoryMiB: memory, jit: jit), network: NetworkSettings(forwards: [forward]))
             _ = try await wait(vm, for: prompt, from: 0, seconds: 180)
             report("boot", ["jit": jit, "memoryMiB": memory, "seconds": seconds(clock.now - began), "system": UIDevice.current.systemVersion])
             report("memory", ["output": try await run(vm, "grep MemTotal /proc/meminfo")])
 
             report("uname", ["output": try await run(vm, "uname -srm")])
+            try await network(vm, port: forward.hostPort)
             report("selfcheck", ["output": try await run(vm, "selfcheck", seconds: 900)])
             if !arguments.contains("--quick") {
                 for (name, mib) in [("sha256", 16), ("gzip", 2), ("fork", 1)] {
@@ -48,6 +50,28 @@ enum SmokeTest {
             report("failed", ["reason": error.localizedDescription, "state": "\(vm.state)"])
             exit(1)
         }
+    }
+
+    /// Needs the internet.
+    private static func network(_ vm: VMController, port: Int) async throws {
+        var results: [String: Any] = ["problems": vm.problems]
+        for (name, command) in [
+            ("address", "for i in $(seq 100); do grep -q nameserver /etc/resolv.conf 2>/dev/null && break; sleep 0.2; done; ifconfig eth0 | grep 'inet addr'"),
+            ("ping", "ping -c 3 10.0.2.2 | grep loss"),
+            ("dns", "nslookup example.com | grep Name"),
+            ("http", "wget -q -O - http://example.com 2>/dev/null | grep -c 'Example Domain'"),
+            ("https", "wget -q -O - https://example.com 2>/dev/null | grep -c 'Example Domain'"),
+            // 10 MB, the size a stack overflow in QEMU once stopped at (engine/patches/0005).
+            ("download", "wget -q -O - http://speed.cloudflare.com/__down?bytes=10000000 2>/dev/null | wc -c"),
+            ("serve", "mkdir -p /tmp/www; echo hello > /tmp/www/index.html; httpd -h /tmp/www; echo ok"),
+        ] {
+            let start = ContinuousClock.now
+            results[name] = try await run(vm, command, seconds: 300)
+            results[name + "Seconds"] = seconds(.now - start)
+        }
+        let (data, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)/")!)
+        results["forward"] = String(decoding: data, as: UTF8.self)
+        report("network", results)
     }
 
     private static func option(_ name: String) -> String? {

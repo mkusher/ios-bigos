@@ -2,9 +2,9 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
 /** Runs the Swift device servers. `event(name)` resolves with the next such event not returned before. */
-export async function startDevices(origin, sanitize = '') {
+export async function startDevices(origin, sanitize = '', network = undefined) {
   const path = execFileSync('tests/native/build.sh', { encoding: 'utf8', env: { ...process.env, SANITIZE: sanitize } }).trim();
-  const child = spawn(path, [origin], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(path, [origin, ...(network ? [JSON.stringify(network)] : [])], { stdio: ['pipe', 'pipe', 'pipe'] });
   const events = [], waiting = new Set();
   let errors = '';
   child.stderr.on('data', (d) => { errors += d; });
@@ -26,6 +26,6 @@ export async function startDevices(origin, sanitize = '') {
     waiting.add(check); check();
   });
   const exited = new Promise((r) => child.on('exit', (code, signal) => r({ code, signal, errors })));
-  const { token, ports } = await event('ready');
-  return { token, ports, event, events, command: (c) => child.stdin.write(`${c}\n`), finish: () => { child.stdin.end(); return exited; }, kill: () => child.kill() };
+  const { token, ports, problems } = await event('ready');
+  return { token, ports, problems, errors: () => errors, event, events, command: (c) => child.stdin.write(`${c}\n`), finish: () => { child.stdin.end(); return exited; }, kill: () => child.kill() };
 }

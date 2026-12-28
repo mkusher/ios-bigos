@@ -189,7 +189,7 @@ struct ContentView: View {
                 config.boot = .order(media.bootISO ? [.cdrom, .disk] : [.disk],
                                      script: media.bootISO && media.alpineConsole ? [alpine] : [])
             }
-            vm.start(config, sessionID: item.id, mediaFolder: machine.media == nil ? nil : item.folder)
+            vm.start(config, network: machine.network ?? NetworkSettings(), mac: NetworkSettings.mac(for: machine.id), sessionID: item.id, mediaFolder: machine.media == nil ? nil : item.folder)
         } catch { self.error = error.localizedDescription }
     }
 
@@ -215,6 +215,7 @@ struct ContentView: View {
                         if let media = machine.media { LabeledContent("Source", value: media.name) }
                         LabeledContent("Memory", value: "\(machine.memoryMiB) MiB")
                         LabeledContent("JIT compiler", value: machine.jit ? "On" : "Off")
+                        LabeledContent("Network", value: (machine.network ?? NetworkSettings()).summary)
                     }.padding(.top, 8)
                 } label: {
                     HStack {
@@ -241,7 +242,10 @@ struct ContentView: View {
                 }
                 if vm.state != .running { status }
             }
-            if showStats, let stats = vm.stats { StatsPanel(stats: stats) }
+            ForEach(vm.problems, id: \.self) { problem in
+                Label(problem, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.yellow).padding(8)
+            }
+            if showStats, let stats = vm.stats { StatsPanel(stats: stats, network: vm.network) }
             if vm.state == .running { KeyRow(send: vm.send) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -340,6 +344,7 @@ private struct MachineEditor: View {
                         }
                         Toggle("Compile guest code (JIT)", isOn: $draft.jit)
                     }
+                    NetworkSection(settings: Binding(get: { draft.network ?? NetworkSettings() }, set: { draft.network = $0 }))
                     Section {
                         Toggle("Include in device backups", isOn: $draft.backup)
                     } footer: {
@@ -422,6 +427,7 @@ private struct KeyRow: View {
 
 private struct StatsPanel: View {
     let stats: Stats
+    var network: NetworkService.Counters?
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 4) {
@@ -431,6 +437,12 @@ private struct StatsPanel: View {
             item("Evicted", stats.instancesEvicted.formatted())
             item("Compile time", "\(Int(stats.compileMs)) ms")
             item("Failures", stats.compileFailures.formatted())
+            if let network {
+                item("Received", network.bytesOut.formatted(.byteCount(style: .memory)))
+                item("Sent", network.bytesIn.formatted(.byteCount(style: .memory)))
+                item("Connections", network.connections.formatted())
+                item("Dropped frames", network.dropped.formatted())
+            }
         }
         .font(.caption.monospacedDigit())
         .padding(.horizontal)

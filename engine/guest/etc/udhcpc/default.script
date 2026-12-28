@@ -1,0 +1,10 @@
+#!/bin/sh
+# Called by udhcpc with the lease in the environment.
+case $1 in
+deconfig) ifconfig "$interface" 0.0.0.0 ;;
+bound|renew)
+  ifconfig "$interface" "$ip" netmask "${subnet:-255.255.255.0}"
+  while route del default 2>/dev/null; do :; done
+  [ -z "$router" ] || route add default gw "${router%% *}"
+  for s in $dns; do echo "nameserver $s"; done > /etc/resolv.conf ;;
+esac

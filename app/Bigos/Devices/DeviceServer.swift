@@ -15,11 +15,14 @@ protocol DeviceService: AnyObject {
     /// Call `next` on the same queue when more data may arrive. Throw to close the connection.
     func receive(_ data: Data, next: @escaping () -> Void) throws
     func disconnected()
+    /// The app is back in the foreground. Sockets of the service's own may be gone.
+    func resumed()
     /// The VM is gone. Finish running work, close files, then call `done`.
     func stop(done: @escaping () -> Void)
 }
 
 extension DeviceService {
+    func resumed() {}
     func stop(done: @escaping () -> Void) { done() }
 }
 
@@ -35,11 +38,13 @@ final class DeviceLink {
         self.queue = queue
     }
 
-    func send(_ data: Data) {
+    /// Calls `sent` when the socket has taken the data or failed.
+    func send(_ data: Data, sent: (() -> Void)? = nil) {
         pendingBytes += data.count
         let message = NWConnection.ContentContext(identifier: "data", metadata: [NWProtocolWebSocket.Metadata(opcode: .binary)])
         connection.send(content: data, contentContext: message, completion: .contentProcessed { [weak self] _ in
             self?.pendingBytes -= data.count
+            sent?()
         })
     }
 
@@ -122,6 +127,7 @@ private final class DevicePort: @unchecked Sendable {
     }
 
     func recover() async throws {
+        queue.async { if !self.stopped { self.service.resumed() } }
         if await isReachable() { return }
         _ = try await start()
     }

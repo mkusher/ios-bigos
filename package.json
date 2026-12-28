@@ -9,7 +9,7 @@
     "test:bootstrap": "playwright test --project=bootstrap",
     "test:library": "sh tests/library.sh",
     "test:qemu": "playwright test --project=webkit",
-    "test:native": "node --test tests/native.mjs",
+    "test:native": "node --test --test-concurrency=1 --test-force-exit tests/native.mjs tests/native-net.mjs",
     "test:devices": "playwright test --project=devices",
     "test:ios": "sh tests/ios.sh",
     "test:probe": "node tests/probe.mjs",

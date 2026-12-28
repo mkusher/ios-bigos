@@ -28,6 +28,23 @@ struct LibraryTests {
         let copy = reopened.items.first { $0.id == copyID }!
         precondition(copy.machine?.name == "Work Copy")
         precondition(reopened.newMachine(copying: saved).name == "Work Copy 2")
+        // Networking: off the disk and back, the default for older files, and one address per VM.
+        precondition(saved.network == nil && NetworkSettings().mode == .nat)
+        var online = saved
+        let forward = NetworkSettings.Forward(transport: .udp, hostPort: 5353, guestPort: 53, lan: true)
+        online.network = NetworkSettings(mode: .nat, forwards: [forward])
+        try reopened.save(online)
+        try reopened.load()
+        precondition(reopened.items.first { $0.id == original.id }!.machine!.network == online.network)
+        for bad in [[forward, forward], [.init(hostPort: 80)], [.init(hostPort: 65536)], [.init(guestPort: 0)],
+                    (0..<17).map { .init(hostPort: 2000 + $0) }] as [[NetworkSettings.Forward]] {
+            online.network = NetworkSettings(forwards: bad)
+            do { try reopened.save(online); fatalError("accepted invalid network") } catch is LibraryError {}
+        }
+        try reopened.save(saved)
+        precondition(NetworkSettings.mac(for: saved.id) == NetworkSettings.mac(for: saved.id))
+        precondition(NetworkSettings.mac(for: saved.id) != NetworkSettings.mac(for: copy.machine!.id))
+        precondition(NetworkSettings.mac(for: saved.id).wholeMatch(of: #/52:54:00(:[0-9a-f]{2}){3}/#) != nil)
         for size in [64, 129, 192, 256, 512, 1024] {
             let id = try reopened.save(Machine(name: "Memory \(size)", memoryMiB: size))
             try reopened.load()

@@ -156,12 +156,13 @@ function qemuArgs(c) {
 
 // Emscripten's sockets answer a poll but do not wake one that already waits, so a QEMU thread without timers of its own,
 // such as the one for the control connection, would never notice incoming data. Same callback as in pollTerminal.
-function wakeSocketPolls(m) {
+function wakeSocketPolls(m, sockets) {
   const waiting = new WeakMap(); // Socket node → callbacks
   const createStream = m.FS.createStream, polls = new WeakMap(); // Original stream_ops → the ones with our poll
   m.FS.createStream = (...args) => {
     const stream = createStream(...args), ops = stream.stream_ops;
     if (!stream.node?.sock) return stream;
+    sockets.add(stream.node.sock);
     if (!polls.has(ops)) {
       polls.set(ops, { ...ops, poll(s, timeout, notify) {
         if (notify) { // Even if there is a result: a socket is nearly always writable, which the caller may not be waiting for.
@@ -177,6 +178,7 @@ function wakeSocketPolls(m) {
     return stream;
   };
   return (fd) => {
+    for (const s of sockets) if (!s.stream || m.FS.getStream(s.stream.fd) !== s.stream) sockets.delete(s); // Closed ones
     const stream = m.FS.getStream(fd), set = stream?.node && waiting.get(stream.node);
     if (!set) return;
     const ready = [...set];
@@ -225,6 +227,27 @@ function watchDisks(disks) {
         }
       }
       super.send(data);
+    }
+  };
+}
+
+// Emscripten keeps everything a socket receives until QEMU reads it. A fast sender could fill the page's memory, so drop
+// network data above a limit, as a real network would. Our server puts only whole frames into each message (N7 in
+// docs/spec/07-network.md), and QEMU sees no gap.
+const NETWORK_KEPT = 2 ** 20;
+let framesDropped = 0; // In messages
+function boundNetwork(network, sockets) {
+  if (!network) return;
+  const Plain = globalThis.WebSocket;
+  globalThis.WebSocket = class extends Plain {
+    constructor(url, protocols) {
+      super(url, protocols);
+      if (new URL(url).port !== String(network.port)) return;
+      this.addEventListener('message', (e) => { // Runs before Emscripten's handler, which is added later.
+        let kept = 0;
+        for (const s of sockets) if (s.dport === network.port) for (const { data } of s.recv_queue) kept += data.length;
+        if (kept + e.data.byteLength > NETWORK_KEPT) { framesDropped++; e.stopImmediatePropagation(); }
+      });
     }
   };
 }
@@ -335,6 +358,8 @@ async function start(config = {}) {
     statusEl.textContent = 'booting';
     script = [...c.boot?.script ?? []];
     watchDisks(c.disks ?? []);
+    const sockets = new Set();
+    boundNetwork(c.network, sockets);
     let wake;
     const module = {
       INITIAL_MEMORY: heap * 2 ** 20,
@@ -344,7 +369,7 @@ async function start(config = {}) {
       websocket: c.token ? { subprotocol: `binary, bigos.${c.token}` } : {},
       preRun: [(m) => {
         m.TTY.stream_ops.poll = pollTerminal();
-        if (c.token) wake = wakeSocketPolls(m);
+        if (c.token) wake = wakeSocketPolls(m, sockets);
         m.FS.mkdir('/firmware');
         for (const [name, data] of files) m.FS.writeFile(`/${name}`, data);
       }],
@@ -388,6 +413,7 @@ window.bigos = {
   start, stats, caps,
   sendText: (text) => { stopScript(); term.input(text); },
   typeText: (text) => typeText(text),
+  get networkDrops() { return framesDropped; },
   get output() { return output; },
   get outputEnd() { return outputStart + output.length; },
   findOutput, readOutput,

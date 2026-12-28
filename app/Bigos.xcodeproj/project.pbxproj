@@ -18,6 +18,7 @@
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		B00000000000000000000014 /* Bigos */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Bigos; sourceTree = "<group>"; };
+		B00000000000000000000015 /* slirp */ = {isa = PBXFileSystemSynchronizedRootGroup; name = slirp; path = ../native/slirp/lib; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXGroup section */
@@ -25,6 +26,7 @@
 			isa = PBXGroup;
 			children = (
 				B00000000000000000000014 /* Bigos */,
+				B00000000000000000000015 /* slirp */,
 				B00000000000000000000011 /* web */,
 				B00000000000000000000012 /* Info.plist */,
 				B00000000000000000000013 /* Bigos.app */,
@@ -48,6 +50,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				B00000000000000000000014 /* Bigos */,
+				B00000000000000000000015 /* slirp */,
 			);
 			name = Bigos;
 			productName = Bigos;
@@ -152,7 +155,9 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = A43B764LFD;
+				GCC_WARN_INHIBIT_ALL_WARNINGS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../native/slirp/lib/include";
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Bigos Shell";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -161,6 +166,8 @@
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "local.bigos.shell$(DEVELOPMENT_TEAM)";
 				PRODUCT_NAME = Bigos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../native/slirp/lib/include";
+				USE_HEADERMAP = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -172,7 +179,9 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = A43B764LFD;
+				GCC_WARN_INHIBIT_ALL_WARNINGS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../native/slirp/lib/include";
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Bigos Shell";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -181,6 +190,8 @@
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "local.bigos.shell$(DEVELOPMENT_TEAM)";
 				PRODUCT_NAME = Bigos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../native/slirp/lib/include";
+				USE_HEADERMAP = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;

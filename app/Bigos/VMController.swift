@@ -26,6 +26,9 @@ final class VMController: NSObject {
         didSet { UIApplication.shared.isIdleTimerDisabled = state.isActive }
     }
     private(set) var stats: Stats?
+    private(set) var network: NetworkService.Counters?
+    /// Things that do not work but did not stop the VM.
+    private(set) var problems: [String] = []
     private(set) var webView: WKWebView?
 
     @ObservationIgnored private let server = LoopbackServer(root: Bundle.main.resourceURL!.appendingPathComponent("web"))
@@ -35,6 +38,8 @@ final class VMController: NSObject {
     @ObservationIgnored private var deadline: Task<Void, Never>?
     @ObservationIgnored private var launch: Task<Void, Never>?
     @ObservationIgnored private var devices: DeviceServer?
+    @ObservationIgnored private var networkSettings: NetworkSettings?
+    @ObservationIgnored private var networkService: NetworkService?
     /// The last session's devices finishing their work. The next session waits for it, as it may open the same files.
     @ObservationIgnored private var closing: Task<Void, Never>?
 
@@ -42,12 +47,16 @@ final class VMController: NSObject {
 
     private(set) var sessionID: String?
 
-    func start(_ config: VMConfig, sessionID: String? = nil, mediaFolder: URL? = nil) {
+    func start(_ config: VMConfig, network: NetworkSettings? = nil, mac: String = NetworkSettings.mac(for: UUID()),
+               sessionID: String? = nil, mediaFolder: URL? = nil) {
         guard !state.isActive else { return }
         discardWebView()
         self.sessionID = sessionID
         self.config = config
+        networkSettings = network
         stats = nil
+        self.network = nil
+        problems = []
         requestedStart = false
         state = .loading(progress: 0)
         failUnlessAdvanced(after: 60, "The VM files did not load in time.")
@@ -57,7 +66,7 @@ final class VMController: NSObject {
             do {
                 let port = try await server.start()
                 guard !Task.isCancelled else { return }
-                try await startDevices(origin: "http://127.0.0.1:\(port)", folder: mediaFolder)
+                try await startDevices(origin: "http://127.0.0.1:\(port)", folder: mediaFolder, mac: mac)
                 guard !Task.isCancelled else { return }
                 openPage(port: port)
             } catch {
@@ -72,6 +81,8 @@ final class VMController: NSObject {
         discardWebView()
         sessionID = nil
         stats = nil
+        network = nil
+        problems = []
         state = .idle
     }
 
@@ -94,19 +105,27 @@ final class VMController: NSObject {
 
     // MARK: Devices
 
-    private func startDevices(origin: String, folder: URL?) async throws {
+    private func startDevices(origin: String, folder: URL?, mac: String) async throws {
         let control = ControlService { status in Self.log.info("QEMU is \(status, privacy: .public)") }
         var disks: [LocalMediaDisk] = []
         if let folder, case .order(let order, _) = config.boot {
             disks.append(try LocalMediaDisk(folder: folder, iso: false))
             if order.contains(.cdrom) { disks.append(try LocalMediaDisk(folder: folder, iso: true)) }
         }
-        let devices = DeviceServer(origin: origin, services: [control] + disks)
+        var services: [DeviceService] = [control] + disks
+        if let networkSettings, networkSettings.mode != .none {
+            let service = try NetworkService(networkSettings)
+            services.append(service)
+            networkService = service
+            problems = service.problems
+        }
+        let devices = DeviceServer(origin: origin, services: services)
         self.devices = devices // Before waiting, so that a Stop in the meantime closes it.
         let ports = try await devices.start()
         guard self.devices === devices else { return }
         config.token = devices.token
         config.controlPort = ports[control.name]
+        config.network = networkService.map { (ports[$0.name]!, mac) }
         config.disks = disks.map {
             VMConfig.Disk(id: $0.name, port: ports[$0.name]!, readOnly: $0.readOnly, kind: $0.readOnly ? .cdrom : .disk)
         }
@@ -115,6 +134,7 @@ final class VMController: NSObject {
     private func closeDevices() {
         guard let devices else { return }
         self.devices = nil
+        networkService = nil
         closing = Task { [closing] in
             await closing?.value
             await devices.stop()
@@ -192,6 +212,7 @@ final class VMController: NSObject {
             state = .stopped(code: code)
         case .stats(let new):
             stats = new
+            network = networkService?.counters
         case .slowDisk(let id, let ms, let answered):
             Self.log.error("Disk \(id, privacy: .public): \(answered ? "answered after" : "no answer for", privacy: .public) \(ms) ms")
         case .error(let code, let detail):

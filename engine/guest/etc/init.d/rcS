@@ -2,4 +2,7 @@
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t tmpfs tmpfs /tmp
+ifconfig lo 127.0.0.1 up
+# In the background: the shell should not wait for the network.
+[ ! -e /sys/class/net/eth0 ] || { ifconfig eth0 up; udhcpc -i eth0 -b -S >/dev/null 2>&1 & }
 echo "BIGOS-READY $(uname -rm)"

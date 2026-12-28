@@ -16,10 +16,10 @@ in [09-vm-library.md](spec/09-vm-library.md); it can rename itself.
 | T2 | Spike S2: disk and network over WebSockets, memory of a stock Alpine | [05](spec/05-device-transport.md) | `spikes/s2-socket-devices/` | — | `specs` | done |
 | T3 | VM library and runner UI, with the bundled guest | [09](spec/09-vm-library.md) | `app/Bigos/{BigosApp,ContentView,VMController,VMLibrary}.swift`, `test:library`, README status | — | `library` | done |
 | T4 | Engine: usable sockets, no coroutine pool | [01](spec/01-engine.md) | `engine/`, `tests/boot.spec.mjs` | T2 (engine findings are in) | `specs` | done |
-| T5 | Engine: bring memory within the iPad budget | [01](spec/01-engine.md#memory-budget) | `engine/`, `web/controller.js` | T2, T4 | `specs` | Mac part done, waiting for the iPad |
+| T5 | Engine: bring memory within the iPad budget | [01](spec/01-engine.md#memory-budget) | `engine/`, `web/controller.js` | T2, T4 | `specs` | done: iPad peak 1,436 MiB with a 1 GiB guest, above the target but not ended by iPadOS. Long runs: T12 |
 | T6 | Device servers with token, bridge protocol 2 | [05](spec/05-device-transport.md), [03](spec/03-bridge.md) | `app/Bigos/Devices/`, `Bridge.swift`, `web/controller.js` | T3, T4 | `specs` | done on the Mac: servers, token, control handshake, bridge 2. Not run on an iPad |
 | T7 | Disks: NBD server, sparse files, snapshots | [06](spec/06-storage.md) | `app/Bigos/Storage/` | T6, T19 | — | open |
-| T8 | Network: libslirp and NAT | [07](spec/07-network.md) | `app/Bigos/Network/`, `native/slirp/` | T6 | `specs` | in progress |
+| T8 | Network: libslirp and NAT | [07](spec/07-network.md) | `app/Bigos/Network/`, `native/slirp/` | T6 | `specs` | done on the Mac and iPad, except NV3, NV4, NV6-NV8 on the iPad |
 | T9 | File sharing: 9P server | [08](spec/08-file-sharing.md) | `app/Bigos/Sharing/` | T8 | — | open |
 | T10 | Images: download, verify, import, catalogue | [09](spec/09-vm-library.md#images) | `app/Bigos/Images/`, `catalog/` | T3, T7 | — | open |
 | T11 | Clean shutdown and disk errors over QMP | [05](spec/05-device-transport.md#services) | `app/Bigos/Devices/` | T6 | — | open |
@@ -34,4 +34,4 @@ in [09-vm-library.md](spec/09-vm-library.md); it can rename itself.
 | T20 | New VM from local ISO, raw or QCOW2, persistent boot disks | 09 | `app/Bigos/{ContentView,VMLibrary,VMController,LocalMedia*}.swift`, `tests/{library,local-media}.*` | T3, T19 | `library` | done: T7 should extend the existing LocalMediaDisk service |
 | T21 | Adaptive wasm heap for 256, 512 and 1024 MiB guests | 01 | RAM settings, engine packaging and memory tests | T3 | `library` | done: WebKit and iPad Simulator; physical memory pressure untested |
 | T22 | Stock kernels can fail their boot timer check when emulation is slow: `IO-APIC + timer doesn't work`. Seen once, on a Mac throttled to about a fifth of its speed; an iPad may throttle too. Try `no_timer_check` in the kernel arguments | [S2 results](../spikes/s2-socket-devices/README.md#problems-found) | boot scripts, `engine/` | T6 | — | open |
-| T23 | Diagnose iPad Arch/Alpine installers and test iPhone bundled guest | 04 | `SmokeTest.swift`, device results | T20 | `library` | [Tests done](../results/installer-boots-2026-12-28.md#bundled-linux-on-iphone); iPad guest kernel faults need isolation |
+| T23 | Diagnose iPad Arch/Alpine installers and test iPhone bundled guest | 04 | `SmokeTest.swift`, device results | T20 | `library` | [Tests done](../results/installer-boots-2026-12-28.md#bundled-linux-on-iphone); iPad guest kernel faults need isolation, see [the rerun](../results/installer-boots-2026-12-28.md#alpine-standard-again-with-larger-thread-stacks) |

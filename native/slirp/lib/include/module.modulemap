@@ -1,0 +1,5 @@
+module CSlirp {
+    header "../upstream/libslirp.h"
+    link "resolv"
+    export *
+}

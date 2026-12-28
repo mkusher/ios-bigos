@@ -4,12 +4,14 @@
 // Options: --engine=DIR (another engine build), --memory=192, --instances=12000, --threshold=1500, --follow, --debug, --sample, --nudge-page, --port=8091 (uses three in a row),
 //   --stall=MS or --fail (delay the reply to read 6000, or answer it with an I/O error), --kernel-only (stop once kernel and initramfs are loaded),
 //   --heap=384 (or 768: wasm heap in MiB),
+//   --nat (disk only: use the app's network service, and install a package from the internet),
 //   --no-wake (leave out the poll fix, to see what it changes)
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { webkit } from '@playwright/test';
+import { startDevices } from '../../tests/native/host.mjs';
 
 const { wsServer: WebSocketServer } = createRequire(createRequire(import.meta.url).resolve('@playwright/test'))('playwright-core/lib/utilsBundle');
 const [mode, iso] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -121,6 +123,8 @@ const devices = {
   network: { port: NET, mac: '52:54:00:12:34:56' },
   ...(mode === 'disk' && { disks: [{ id: 'iso', port: DISK, readOnly: true, kind: 'cdrom' }], boot: { order: ['cdrom'], script: [] } }),
 };
+const host = flag('nat') && await startDevices(`http://127.0.0.1:${WEB}`, '', { mode: 'nat', forwards: [] });
+if (host) { devices.token = host.token; devices.network.port = host.ports.net; }
 if (flag('no-wake')) replace('if (c.token) wake = wakeSocketPolls(m);', 'wake = () => {};');
 if (flag('debug')) {
   replace("engine = module;", `engine = module;
@@ -241,7 +245,13 @@ try {
       console.log((await output()).slice(from));
       await page.evaluate(() => window.bigos.sendText('\x01c'));
     }
-    await run('ifconfig eth0 10.0.2.15 up; ping -c 5 10.0.2.2', prompt);
+    if (host) {
+      await run('ip link set eth0 up; udhcpc -i eth0 -n; cat /etc/resolv.conf', prompt);
+      await run('ping -c 3 1.1.1.1; nslookup example.com', prompt);
+      await run('wget -q -O - https://example.com | grep -c "Example Domain"', prompt);
+      await run('V=$(cut -d. -f1,2 /etc/alpine-release); for r in main community; do echo https://dl-cdn.alpinelinux.org/alpine/v$V/$r; done > /etc/apk/repositories; date; apk update; echo update=$?', prompt, 600);
+      await run('apk add jq; echo add=$?; echo {} | jq -c .; jq --version', prompt, 600);
+    } else await run('ifconfig eth0 10.0.2.15 up; ping -c 5 10.0.2.2', prompt);
     await run('dd if=/dev/sr0 of=/dev/null bs=1M count=32 skip=8', prompt, 300);
   }
   console.log(stats, await page.evaluate(() => window.bigos.stats()));
@@ -256,6 +266,7 @@ try {
   clearInterval(sampleTimer);
   await browser.close();
   web.kill();
+  if (host) host.kill();
   for (const s of servers) { for (const c of s.clients) c.terminate(); s.close(); }
 }
 process.exit();

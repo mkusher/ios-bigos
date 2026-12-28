@@ -6,6 +6,7 @@
 |---|---|
 | `engine/patches/` | GPL-2.0-or-later, see [`engine/patches/LICENSE`](engine/patches/LICENSE). This covers our changes. Upstream code, including the context lines in the patches, retains its original licenses |
 | `tools/vscode-LICENSE.txt` | Microsoft's MIT notice for VS Code, kept here because the xterm.js package lacks it |
+| `native/slirp/`, except `lib/glib.c`, `lib/include/`, `patches/` and `import.sh` | [libslirp](https://gitlab.com/qemu-project/libslirp) 4.9.9 with the changes in `native/slirp/patches/`, under the same licenses: BSD-3-Clause, some files MIT. See [`native/slirp/LICENSE`](native/slirp/LICENSE) and [`COPYRIGHT`](native/slirp/COPYRIGHT) |
 | Everything else | MIT, see [`LICENSE`](LICENSE) |
 
 The upstream files that the patches change have different licenses:
@@ -18,7 +19,7 @@ The upstream files that the patches change have different licenses:
 
 ## Builds
 
-A build adds the components below. They are not in this repository and keep their own licenses. The build copies their
+A build adds the components below. Except for libslirp, they are not in this repository. All keep their own licenses. The build copies their
 license texts to `web/licenses/`, which the app bundles. `NOTICES.txt` files there hold the copyright and license
 comments of the source files that were compiled. Versions are pinned in `engine/pins.env`, `package-lock.json`
 and QEMU's `emsdk-wasm-cross.docker`.
@@ -39,6 +40,7 @@ and QEMU's `emsdk-wasm-cross.docker`.
 | BusyBox | `rootfs.bin` | GPL-2.0-only | `busybox/` |
 | glibc | Linked into BusyBox | LGPL-2.1-or-later; some files vary | `glibc/` |
 | GCC runtime library | Linked into BusyBox | GPL-3.0-or-later with the GCC Runtime Library Exception | `gcc/` |
+| libslirp | Native app | BSD-3-Clause; some files MIT | `libslirp/` |
 | xterm.js and its fit add-on | Page | MIT | `xterm.js/`, `xterm-addon-fit/` |
 | VS Code modules | Inside xterm.js | MIT | `vscode/` |
 | xterm-pty | Page, engine | MIT | `xterm-pty/` |

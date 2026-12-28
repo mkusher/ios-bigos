@@ -1,5 +1,5 @@
 // Runs the app's device servers on the Mac for tests/native.mjs and tests/devices.spec.mjs.
-//   devices ORIGIN       prints one JSON object per line; reads commands from standard input
+//   devices ORIGIN [NETWORK_SETTINGS_JSON]    prints one JSON object per line; reads commands from standard input
 import Foundation
 
 func report(_ values: [String: Any]) {
@@ -44,14 +44,24 @@ final class Echo: DeviceService {
 
 let origin = CommandLine.arguments[1]
 let control = ControlService { report(["event": "status", "status": $0]) }
-let server = DeviceServer(origin: origin, services: [Echo("one"), Echo("two"), control])
+var services: [DeviceService] = [Echo("one"), Echo("two"), control]
+var net: NetworkService?
+if CommandLine.arguments.count > 2 {
+    net = try NetworkService(JSONDecoder().decode(NetworkSettings.self, from: Data(CommandLine.arguments[2].utf8)))
+    services.append(net!)
+}
+let server = DeviceServer(origin: origin, services: services)
 let ports = try await server.start()
-report(["event": "ready", "token": server.token, "ports": ports])
+report(["event": "ready", "token": server.token, "ports": ports, "problems": net?.problems ?? []])
 
 while let command = readLine() {
     switch command {
     case "recover":
         do { try await server.recover(); report(["event": "recovered"]) } catch { report(["event": "lost"]) }
+    case "counters":
+        let c = net!.counters
+        report(["event": "counters", "framesIn": c.framesIn, "bytesIn": c.bytesIn, "framesOut": c.framesOut, "bytesOut": c.bytesOut,
+                "dropped": c.dropped, "connections": c.connections])
     case "suspend": // What iPadOS may do to a suspended app: listeners and connections disappear.
         await server.dropForTesting()
         report(["event": "suspended"])

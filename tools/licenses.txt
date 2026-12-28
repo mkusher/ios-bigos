@@ -25,6 +25,9 @@ libfdt/NOTICES.txt
 libfdt/README.license
 libffi/LICENSE
 libffi/NOTICES.txt
+libslirp/COPYRIGHT
+libslirp/LICENSE
+libslirp/NOTICES.txt
 linux/COPYING
 linux/LICENSES/deprecated/GFDL-1.1
 linux/LICENSES/deprecated/GFDL-1.2

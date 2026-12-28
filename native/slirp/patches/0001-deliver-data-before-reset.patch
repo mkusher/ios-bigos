@@ -1,0 +1,44 @@
+Deliver what was received before a reset, and only then reset the guest's connection.
+
+Some servers reset a connection right after sending. libslirp then dropped up to 64 KiB it had already received, where
+an operating system would still hand it to the program.
+
+--- a/socket.h	2026-12-28 00:46:41
++++ b/socket.h	2026-12-28 00:46:39
+@@ -86,6 +86,7 @@
+ 
+     struct sbuf so_rcv; /* Receive buffer */
+     struct sbuf so_snd; /* Send buffer */
++    int so_reset; /* The host's side was reset; tell the guest once so_snd is empty */
+ };
+ 
+ 
+--- a/socket.c	2026-12-28 00:46:41
++++ b/socket.c	2026-12-28 00:46:39
+@@ -219,6 +219,13 @@
+ 
+             DEBUG_MISC(" --- soread() disconnected, nn = %d, errno = %d-%s", nn,
+                        errno, g_strerror(errno));
++            if (err == ECONNRESET && sb->sb_cc) {
++                /* The guest has not got all we received yet. tcp_slowtimo()
++                 * drops the connection when it has. */
++                so->so_reset = 1;
++                so->so_state |= SS_FCANTRCVMORE;
++                return -1;
++            }
+             sofcantrcvmore(so);
+ 
+             if (err == ECONNABORTED || err == ECONNRESET || err == ECONNREFUSED ||
+--- a/tcp_timer.c	2026-12-28 00:46:41
++++ b/tcp_timer.c	2026-12-28 00:46:39
+@@ -80,6 +80,10 @@
+         ipnxt = ip->so_next;
+         tp = sototcpcb(ip);
+         if (tp == NULL) {
++            continue;
++        }
++        if (ip->so_reset && ip->so_snd.sb_cc == 0) {
++            tcp_drop(tp, ECONNRESET);
+             continue;
+         }
+         for (i = 0; i < TCPT_NTIMERS; i++) {

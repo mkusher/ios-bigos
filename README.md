@@ -60,8 +60,8 @@ multiple JIT runs. The [iPhone tests](docs/poc-results.md#iphone-13-mini) used o
 - The bundled guest is a minimal Linux 6.1 with BusyBox. VMs have one CPU and a serial terminal. Choose 64–192, 256,
   512 or 1024 MiB in **New VM → Hardware → Memory** or **Edit**. The two largest sizes are experimental:
   iPadOS may terminate the VM under memory pressure. See [heap sizes](docs/spec/01-engine.md#memory-budget).
-  There is no networking,
-  graphics or saved state.
+  VMs reach the internet over IPv4
+  and can forward ports, see [network](docs/spec/07-network.md). There are no graphics or saved state.
 
 ## Architecture
 
@@ -87,7 +87,7 @@ multiple JIT runs. The [iPhone tests](docs/poc-results.md#iphone-13-mini) used o
   console to the terminal. Terminal output stays in the page; the app only exchanges control messages and key presses.
   The page also runs without the app, in a desktop browser.
 - **Engine** ([`engine/`](engine)): QEMU with Kohei Tokunaga's WebAssembly backend, which is not merged upstream, plus
-  four patches of our own. They add JIT settings and counters, keep memory in check, and stop dropped code from being
+  five patches of our own. They add JIT settings and counters, keep memory in check, enlarge thread stacks, and stop dropped code from being
   recompiled too eagerly. It is built with Emscripten's
   [Asyncify](https://emscripten.org/docs/porting/asyncify.html), which lets wasm code pause and resume; QEMU's
   coroutines depend on it. The cost is a larger and slower engine.

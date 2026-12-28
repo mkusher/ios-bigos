@@ -86,3 +86,16 @@ tests on iOS 27.3, bundled x86_64 Linux 6.1.0, 128 MiB:
 | Interpreter | 23.1 | 203.8 | CHECK done, matching outputs |
 
 These are individual simulator runs; they do not measure phone performance.
+
+## Alpine Standard again, with larger thread stacks
+
+Same iPad, VM, memory and boot command, with engine patch `0005` (QEMU's threads had overflowed their stacks during downloads).
+It did not help:
+
+- `/init` ran at 62 s.
+- At 141 s, `find` reported three I/O errors in `/media/cdrom`: `boot/dtbs-lts`, `boot/grub` and `efi/boot`.
+- At 160 s, a NULL dereference in `pidfs_add_pid` during `fork` of `init`, then further faults.
+
+The first run crashed in another function, `mas_ascend`. Both walk linked structures, so memory corruption is more likely than one
+badly translated function. The I/O errors come first and are a lead. Not tried: JIT off, less memory, the same ISO on the Mac.
+Alpine **Virt** 3.25.1 at 192 MiB boots on the Mac and installs packages over the network.

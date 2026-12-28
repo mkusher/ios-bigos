@@ -49,6 +49,7 @@ Counters and instances belong to one thread, so each extra vCPU would compile it
 | P5 | An evicted TB starts counting from zero. Otherwise blocks keep pushing each other out: 2.9 million modules in one benchmark | Built |
 | P6 | Working `getaddrinfo` | Built, in `engine/toolchain.sed` |
 | P7 | No coroutine pool | Built, in `engine/compile.sh` |
+| P11 | Thread stacks of 512 KiB instead of 64 KiB. QEMU's network receive function alone needs 68 KiB, and an overflow silently overwrites the thread's variables | Built, `0005` |
 | P8 | Heap size chosen at start | Built; 512 and 1024 MiB guests experimental |
 
 **P6.** Emscripten implements `getaddrinfo` in JavaScript. It refuses the flag `AI_ADDRCONFIG`, which QEMU always sets,
@@ -115,7 +116,16 @@ first two seconds. With P4c, 13 boots ended at 1,117-1,190 MB and peaked at 1,51
 it made booting 12% slower.
 
 **Where this leaves the Mac figures**, bundled guest after boot: about 740-900 MB with the JIT, peak 1,000-1,110 MB in the first seconds. The peak is the next
-thing to reduce, if the iPad needs it. Nothing after P4 has been measured on the iPad yet.
+thing to reduce, if the iPad needs it.
+
+**On the iPad** (Air 13-inch M3, iPadOS 27.2.1, Debug build, 2026-12-28; Activity Monitor through `xctrace`, web process):
+
+| Guest | Peak | At the end | Length |
+|---|---:|---:|---:|
+| Arch ISO, 1,024 MiB RAM | 1,436 MiB | 1,278 MiB | 400 s |
+| Alpine Standard ISO, 1,024 MiB RAM | 1,081 MiB | 919 MiB | 161 s, until its kernel crashed |
+
+iPadOS ended neither, so its limit is above 1,436 MiB. The bundled guest and long runs (T12) are not measured yet.
 
 ## Default command line
 

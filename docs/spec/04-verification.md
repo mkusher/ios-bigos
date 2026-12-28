@@ -36,15 +36,15 @@ here, are in [poc-results.md](../poc-results.md).
 
 ## Phase B: network
 
-- [ ] **NV1** DHCP, `ping` to an internet address, DNS, and `wget` over HTTPS in the bundled guest and in Alpine
-- [ ] **NV2** `apk update && apk add` succeeds in Alpine
-- [ ] **NV3** From the guest, every port on the iPad's `127.0.0.1` is unreachable, through `10.0.2.2` as well
-- [ ] **NV4** `isolated` reaches nothing outside; `none` has no card
-- [ ] **NV5** Downloading 100 MB: at least 2 MB/s†, web process memory stable, terminal still usable
-- [ ] **NV6** Port forwarding from Safari on the iPad to a web server in the guest; `lan` from another device
+- [x] **NV1** DHCP, `ping` to an internet address, DNS, and `wget` over HTTPS in the bundled guest and in Alpine. 2026-12-28; the bundled guest also on the iPad
+- [x] **NV2** `apk update && apk add` succeeds in Alpine. 2026-12-28, on the Mac
+- [ ] **NV3** From the guest, every port on the iPad's `127.0.0.1` is unreachable, through `10.0.2.2` as well. Passes on the Mac
+- [ ] **NV4** `isolated` reaches nothing outside; `none` has no card. `isolated` passes on the Mac
+- [x] **NV5** Downloading 100 MB: at least 2 MB/s†, web process memory stable, terminal still usable. 2026-12-28, on the Mac: 11 MB/s, no frame dropped, 50 MB more memory. iPad: 10 MB in 8.5 s
+- [ ] **NV6** Port forwarding from Safari on the iPad to a web server in the guest; `lan` from another device. From the app itself to the guest: passes on the iPad
 - [ ] **NV7** Local network permission refused: internet still works
-- [ ] **NV8** 60 s in the background, then a new connection works
-- [ ] **NV9** Malformed and oversized frames under the sanitizers, 10 minutes of fuzzing without a finding
+- [ ] **NV8** 60 s in the background, then a new connection works. A simulated suspension passes on the Mac
+- [x] **NV9** Malformed and oversized frames under the sanitizers, 10 minutes of fuzzing without a finding. 2026-12-28: 7.6 million frames
 
 ## Phase C: disks and images
 

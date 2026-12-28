@@ -26,7 +26,8 @@ RUN make defconfig \
 RUN mkdir -p /rootfs/proc /rootfs/sys /rootfs/tmp /rootfs/dev /rootfs/root
 COPY etc /rootfs/etc
 COPY bin /rootfs/usr/local/bin
-RUN chmod 755 /rootfs/etc/init.d/rcS /rootfs/usr/local/bin/*
+RUN mkdir -p /rootfs/usr/share/udhcpc && mv /rootfs/etc/udhcpc/default.script /rootfs/usr/share/udhcpc/ && rmdir /rootfs/etc/udhcpc
+RUN chmod 755 /rootfs/etc/init.d/rcS /rootfs/usr/share/udhcpc/default.script /rootfs/usr/local/bin/*
 RUN mke2fs -q -t ext2 -d /rootfs /rootfs.bin 8M
 
 # Notices from the files that were compiled, as recorded by the kernel's and BusyBox's build system.

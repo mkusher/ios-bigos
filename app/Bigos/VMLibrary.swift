@@ -12,10 +12,12 @@ struct Machine: Codable, Identifiable, Equatable {
     var backup = false
     var boot = ["kernel": "bundled"]
     var media: LocalMedia?
+    /// Missing in VMs saved before networking existed, which get the default.
+    var network: NetworkSettings?
 
     func copy() -> Machine {
         Machine(name: name.trimmingCharacters(in: .whitespacesAndNewlines) + " Copy",
-                memoryMiB: memoryMiB, jit: jit, backup: backup, boot: boot, media: media)
+                memoryMiB: memoryMiB, jit: jit, backup: backup, boot: boot, media: media, network: network)
     }
 
     func validate() throws {
@@ -23,6 +25,7 @@ struct Machine: Codable, Identifiable, Equatable {
               (1...256).contains(media?.diskGiB ?? 1), media?.bootISO != true || media?.kind == .iso else {
             throw LibraryError("This VM requires a different version of Bigos Shell.")
         }
+        if let problem = network?.problem { throw LibraryError(problem) }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               (64...192).contains(memoryMiB) || Self.memoryPresets.contains(memoryMiB) else {
             throw LibraryError("Enter a name and choose 64–192, 256, 512 or 1024 MiB of memory.")
@@ -99,7 +102,7 @@ final class VMLibrary {
         guard let json, let schema = json["schema"] as? Int else { throw LibraryError("Missing VM schema.") }
         guard schema == 1 else { throw LibraryError("Unsupported VM schema \(schema). Update Bigos Shell.") }
         // Refuse to silently erase device settings introduced by a different build.
-        let keys = ["schema", "id", "name", "created", "memoryMiB", "jit", "backup", "boot", "media"]
+        let keys = ["schema", "id", "name", "created", "memoryMiB", "jit", "backup", "boot", "media", "network"]
         guard Set(json.keys).isSubset(of: keys) else { throw LibraryError("Unsupported VM settings.") }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601

@@ -75,7 +75,7 @@ async function checkDisk({ port, id, readOnly }, token) {
 }
 let host, server, browser;
 try {
-  execFileSync('swiftc', ['-O', ...['LoopbackListener', 'Devices/DeviceServer', 'VMLibrary', 'LocalMedia', 'LocalMediaDisk']
+  execFileSync('swiftc', ['-O', ...['LoopbackListener', 'Devices/DeviceServer', 'Network/NetworkSettings', 'VMLibrary', 'LocalMedia', 'LocalMediaDisk']
     .map(name => `app/Bigos/${name}.swift`), 'tests/local-media.swift', '-o', `${dir}/host`]);
   if (!check) {
     server = spawn(process.execPath, ['tests/server.mjs'], { env: { ...process.env, PORT: port } });
