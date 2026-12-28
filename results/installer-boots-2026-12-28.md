@@ -99,3 +99,26 @@ It did not help:
 The first run crashed in another function, `mas_ascend`. Both walk linked structures, so memory corruption is more likely than one
 badly translated function. The I/O errors come first and are a lead. Not tried: JIT off, less memory, the same ISO on the Mac.
 Alpine **Virt** 3.25.1 at 192 MiB boots on the Mac and installs packages over the network.
+
+## Cause and fix
+
+The crashes were ours. Emscripten's `recvmsg` wrote all buffers after the first too far along, by the number of bytes already read.
+QEMU reads disks through it, and Linux spreads large reads over many buffers. So each such read overwrote other guest memory, and left
+the intended buffers with old data: the I/O errors. Fixed in `engine/toolchain.sed` (P12).
+
+How it was found, all with the ISOs above:
+
+| Setup | Result |
+|---|---|
+| Mac, WebAssembly engine, 1,024 and 512 MiB, JIT on; 1,024 MiB, JIT off | Kernel fault while the disks are scanned |
+| Same QEMU source as a Linux program, compiler and interpreter, 2 runs each | Login |
+| Alpine Virt, 192 MiB, with a second, writable disk | Kernel fault; without that disk it had worked |
+| With the fix: Standard at 1,024 and 512 MiB, Virt at 192 MiB, all with the disk | Login |
+| With the fix, **iPad**, Standard at 1,024 MiB | Login after 373 s, no fault, no I/O error |
+
+`tests/devices.spec.mjs` reads and writes a disk with random contents. It crashed the guest's kernel before the fix.
+
+The soft lockup warnings were a second bug: the guest's clock jumped ahead by 43 s (P13). With both fixes, two Mac boots had no
+warning, and one that was checked kept the TSC as its clock. Not yet repeated on the iPad, and Arch has not been tried again.
+
+A disk that a VM wrote before the fix may hold damaged data, since the guest acted on what it misread.

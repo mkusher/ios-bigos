@@ -50,6 +50,8 @@ Counters and instances belong to one thread, so each extra vCPU would compile it
 | P6 | Working `getaddrinfo` | Built, in `engine/toolchain.sed` |
 | P7 | No coroutine pool | Built, in `engine/compile.sh` |
 | P11 | Thread stacks of 512 KiB instead of 64 KiB. QEMU's network receive function alone needs 68 KiB, and an overflow silently overwrites the thread's variables | Built, `0005` |
+| P12 | Emscripten's `recvmsg` wrote every buffer after the first to the wrong address. Large disk reads overwrote guest memory and returned old data | Built, `engine/toolchain.sed` |
+| P13 | Emscripten's clock went back by 20 µs now and then in WebKit. Linux took that for a wrapped HPET counter and jumped 43 s ahead | Built, `engine/toolchain.sed` |
 | P8 | Heap size chosen at start | Built; 512 and 1024 MiB guests experimental |
 
 **P6.** Emscripten implements `getaddrinfo` in JavaScript. It refuses the flag `AI_ADDRCONFIG`, which QEMU always sets,

@@ -129,14 +129,16 @@ function qemuArgs(c) {
   unique('disks.id', disks.map((d) => d.id));
   // Lower numbers boot first. The firmware also needs to tell two disks of the same kind apart.
   const bootIndex = new Map(order.flatMap((kind) => disks.filter((d) => d.kind === kind)).map((d, i) => [d, i + 1]));
-  for (const d of disks) {
+  for (const [i, d] of disks.entries()) {
     const id = matching('disks.id', d.id, NAME), node = `disk-${id}`;
     const device = { disk: 'virtio-blk-pci', cdrom: 'ide-cd' }[matching('disks.kind', d.kind, /^(disk|cdrom)$/)];
     if (typeof d.readOnly !== 'boolean') throw new RangeError('disks.readOnly must be true or false');
     args.push(
       '-blockdev', `driver=nbd,node-name=${node},server.type=inet,server.host=127.0.0.1,server.port=${port('disks.port', d.port)},`
         + `export=${id},reconnect-delay=30,read-only=${d.readOnly || d.kind === 'cdrom' ? 'on' : 'off'}`,
-      '-device', `${device},drive=${node}${bootIndex.has(d) ? `,bootindex=${bootIndex.get(d)}` : ''}`,
+      '-device', `${device},drive=${node}${bootIndex.has(d) ? `,bootindex=${bootIndex.get(d)}` : ''}`
+        // Linux names disks by slot, and the bundled guest's own has to stay /dev/vda.
+        + (boot.kernel === 'bundled' && d.kind === 'disk' ? `,addr=0x${(0x10 + i).toString(16)}` : ''),
     );
   }
   if (c.network) {

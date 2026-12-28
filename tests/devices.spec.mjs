@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { expect, test } from '@playwright/test';
+import { serveDisk } from './nbd.mjs';
 import { startDevices } from './native/host.mjs';
 import { VM } from './vm.mjs';
 
@@ -96,4 +97,20 @@ test('downloads are correct and do not fill the page', async ({ page, baseURL })
 
     expect(await vm.run('echo still here')).toBe('still here');
   } finally { host.kill(); source.close(); }
+});
+
+// Linux spreads large reads over many buffers. Emscripten's recvmsg once wrote all but the first to the wrong address
+// (engine/toolchain.sed), which overwrote guest memory.
+test('large disk reads and writes arrive intact', async ({ page }) => {
+  const data = randomBytes(32 * 2 ** 20), sum = (b) => createHash('sha256').update(b).digest('hex');
+  const before = sum(data), disk = await serveDisk(data);
+  try {
+    const vm = new VM(page);
+    await vm.boot({ token: '0'.repeat(64), disks: [{ id: 'data', port: disk.port, readOnly: false, kind: 'disk' }] });
+    expect(await vm.run('sha256sum /dev/vdb', 120_000)).toContain(before);
+    await vm.run('dd if=/dev/vdb of=/dev/vdb bs=1M count=8 skip=8 conv=fsync', 120_000);
+    expect(sum(data.subarray(0, 8 * 2 ** 20))).toBe(sum(data.subarray(8 * 2 ** 20, 16 * 2 ** 20)));
+    await vm.run('echo 3 > /proc/sys/vm/drop_caches');
+    expect(await vm.run('sha256sum /dev/vdb', 120_000)).toContain(sum(data));
+  } finally { disk.close(); }
 });

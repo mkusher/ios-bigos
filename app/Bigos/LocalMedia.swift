@@ -8,6 +8,13 @@ struct LocalMedia: Codable, Equatable, Sendable {
     var bootISO: Bool
     var diskGiB = 4
     var alpineConsole = false
+    /// Alpine's boot menu wants the kernel's name, which differs between editions. By default its kernel does not use our
+    /// serial console, and the screen stays empty.
+    var alpineKernel: String? {
+        let name = name.lowercased()
+        if name.hasPrefix("alpine-virt-") { return "virt" }
+        return name.hasPrefix("alpine-standard-") || name.hasPrefix("alpine-extended-") ? "lts" : nil
+    }
     static let disk = "disk.raw", installer = "installer.iso"
     static let limit: UInt64 = 256 << 30
 
@@ -25,9 +32,9 @@ struct LocalMedia: Codable, Equatable, Sendable {
     static func inspect(_ url: URL) throws -> LocalMedia {
         try access(url) { file, size in
             let kind = try detect(file, size, url.pathExtension.lowercased())
-            let alpine = url.lastPathComponent.lowercased().hasPrefix("alpine-virt-")
-            return LocalMedia(name: url.lastPathComponent, kind: kind, bootISO: kind == .iso,
-                              alpineConsole: kind == .iso && alpine)
+            var media = LocalMedia(name: url.lastPathComponent, kind: kind, bootISO: kind == .iso)
+            media.alpineConsole = kind == .iso && media.alpineKernel != nil
+            return media
         }
     }
 

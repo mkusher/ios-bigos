@@ -26,7 +26,7 @@ if [ "$(cat /work/patches.stamp 2>/dev/null)" != "$stamp" ]; then
 fi
 
 # The link flags in emscripten.txt are read only when configuring, and ninja does not track Emscripten's own files.
-config_key="${configure_args[*]} $(cat $src/configs/meson/emscripten.txt /emsdk/upstream/emscripten/src/lib/libcore.js | sha256sum)"
+config_key="${configure_args[*]} $(cat $src/configs/meson/emscripten.txt /emsdk/upstream/emscripten/src/lib/{libcore,libsyscall}.js | sha256sum)"
 [ "$(cat $build/.configured 2>/dev/null)" = "$config_key" ] || rm -rf $build
 mkdir -p $build && cd $build
 if [ ! -f .configured ]; then

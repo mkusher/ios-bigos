@@ -127,6 +127,17 @@ struct LibraryTests {
         put(12, 1)
         try qcow.write(to: url)
         do { _ = try LocalMedia.inspect(url); fatalError("Accepted backing file") } catch is LibraryError {}
+        // Alpine's editions boot kernels of different names.
+        for (name, kernel) in [("alpine-virt-3.25.1-x86_64.iso", "virt"), ("alpine-standard-3.25.1-x86_64.iso", "lts"),
+                               ("archlinux-x86_64.iso", nil)] as [(String, String?)] {
+            let iso = root.appending(path: name)
+            var image = Data(count: 34816)
+            image.replaceSubrange(32769..<32774, with: Data("CD001".utf8))
+            try image.write(to: iso)
+            let media = try LocalMedia.inspect(iso)
+            precondition(media.alpineKernel == kernel && media.alpineConsole == (kernel != nil))
+            try FileManager.default.removeItem(at: iso)
+        }
         try reopened.load()
         precondition(reopened.items.count == 4)
         print("VM library tests passed")

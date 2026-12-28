@@ -185,7 +185,7 @@ struct ContentView: View {
             columns = .detailOnly
             var config = VMConfig(memoryMiB: machine.memoryMiB, jit: machine.jit)
             if let media = machine.media {
-                let alpine = VMConfig.BootStep(expect: "boot:", send: "virt console=ttyS0,115200\r")
+                let alpine = VMConfig.BootStep(expect: "boot:", send: "\(media.alpineKernel ?? "virt") console=ttyS0,115200\r")
                 config.boot = .order(media.bootISO ? [.cdrom, .disk] : [.disk],
                                      script: media.bootISO && media.alpineConsole ? [alpine] : [])
             }
@@ -316,7 +316,7 @@ private struct MachineEditor: View {
                                                                          set: { draft.media?.bootISO = $0 }))
                                 }
                                 if media.bootISO {
-                                    Toggle("Alpine virt serial console", isOn: Binding(get: { draft.media?.alpineConsole == true },
+                                    Toggle("Alpine serial console", isOn: Binding(get: { draft.media?.alpineConsole == true },
                                                                                       set: { draft.media?.alpineConsole = $0 }))
                                 }
                             }
